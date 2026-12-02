@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -32,6 +33,7 @@ import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -48,6 +50,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -339,6 +342,10 @@ fun ZapAssistant(onDismiss: () -> Unit, onAnyDesk: () -> Unit) {
     var cheer by remember { mutableStateOf(false) }
     var focusIndex by remember { mutableIntStateOf(0) }
     val scope = rememberCoroutineScope()
+    // Zap lit sa bulle, puis la réponse que l'abonné valide (demande de JONATHAN, pour les malvoyants).
+    val context = LocalContext.current
+    val voice = remember { ZapVoice(context) }
+    DisposableEffect(Unit) { onDispose { voice.stop() } }
 
     fun restoreIfNeeded() {
         if (changed && !solved) {
@@ -373,6 +380,7 @@ fun ZapAssistant(onDismiss: () -> Unit, onAnyDesk: () -> Unit) {
     }
     busyPose?.let { pose = it }
     val busy = busyPose != null
+    LaunchedEffect(say, sub, busy) { if (!busy) voice.enqueue(say, sub) }
 
     fun resolve(target: String): String {
         var to = target
@@ -416,6 +424,7 @@ fun ZapAssistant(onDismiss: () -> Unit, onAnyDesk: () -> Unit) {
         if (busy) return
         busyPose = ZapPose.WORK
         busyText = "Je m'en occupe…"
+        voice.enqueue(busyText)
         scope.launch {
             delay(1500)
             appliedProfile = profile
@@ -455,22 +464,34 @@ fun ZapAssistant(onDismiss: () -> Unit, onAnyDesk: () -> Unit) {
             val lookX = 6f + (focusIndex % cols) * 3f
             val stepCount = minOf(node.step, TOTAL_STEPS)
 
+            // Marge de sécurité de l'écran (cadrage TV) : le dialogue est une fenêtre à part, il ne l'hérite pas.
+            val overscan = effectiveOverscan() / 100f
+            val padH = (if (portrait) 16.dp else 32.dp) + maxWidth * overscan
+            val padV = (if (portrait) 16.dp else 18.dp) + screenHeight * overscan
+            // Défilement propre à chaque question : la réponse sélectionnée est toujours ramenée à l'écran.
+            val scroll = remember(current, done) { ScrollState(0) }
+
             val panel: @Composable (Modifier) -> Unit = { mod ->
-                Column(mod, verticalArrangement = Arrangement.Center) {
+                Box(mod, contentAlignment = Alignment.CenterStart) {
+                Column(Modifier.fillMaxWidth().verticalScroll(scroll).padding(vertical = 8.dp, horizontal = 4.dp)) {
                     Bubble(if (busy) busyText else say, if (busy) "" else sub, if (busy) "" else path, busy, portrait)
-                    Spacer(Modifier.height(if (portrait) 14.dp else 20.dp))
+                    Spacer(Modifier.height(if (portrait) 14.dp else 14.dp))
                     OptionGrid(
                         key = "$current/$done",
                         options = options,
                         cols = cols,
                         enabled = !busy,
                         onFocus = { focusIndex = it },
-                        onClick = { o -> if (o.to == ACT) act() else go(o.to, o.react) },
+                        onClick = { o ->
+                            if (!busy) voice.say(o.text)
+                            if (o.to == ACT) act() else go(o.to, o.react)
+                        },
                     )
+                }
                 }
             }
 
-            Column(Modifier.fillMaxSize().padding(horizontal = if (portrait) 16.dp else 36.dp, vertical = if (portrait) 16.dp else 22.dp)) {
+            Column(Modifier.fillMaxSize().padding(horizontal = padH, vertical = padV)) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Box(Modifier.size(9.dp).clip(CircleShape).background(C.Accent))
                     Text("ASSISTANCE EXTV", color = C.Accent, fontWeight = FontWeight.Black, fontSize = 14.sp, letterSpacing = 1.5.sp, modifier = Modifier.padding(start = 10.dp))
@@ -483,7 +504,7 @@ fun ZapAssistant(onDismiss: () -> Unit, onAnyDesk: () -> Unit) {
                 }
                 if (portrait) {
                     ZapCharacter(pose, Modifier.fillMaxWidth().height(screenHeight * 0.3f), lookX, lookY)
-                    panel(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()))
+                    panel(Modifier.weight(1f).fillMaxWidth())
                 } else {
                     Row(Modifier.weight(1f).fillMaxWidth()) {
                         ZapCharacter(pose, Modifier.weight(0.38f).fillMaxHeight().padding(vertical = 12.dp), lookX, lookY)
@@ -513,11 +534,11 @@ private fun Bubble(say: String, sub: String, path: String, busy: Boolean, portra
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(22.dp))
                 .background(C.Text)
-                .padding(horizontal = 26.dp, vertical = 20.dp),
+                .padding(horizontal = 22.dp, vertical = 14.dp),
         ) {
-            if (s.isNotEmpty()) Text(s, color = Color(0xFF1B1012), fontWeight = FontWeight.Black, fontSize = if (portrait) 20.sp else 24.sp, lineHeight = if (portrait) 25.sp else 30.sp)
+            if (s.isNotEmpty()) Text(s, color = Color(0xFF1B1012), fontWeight = FontWeight.Black, fontSize = if (portrait) 20.sp else 22.sp, lineHeight = if (portrait) 25.sp else 27.sp)
             if (isBusy) Text("• • •", color = Color(0x991B1012), fontWeight = FontWeight.Black, fontSize = 22.sp)
-            if (sb.isNotEmpty()) Text(bold(sb), color = Color(0xFF4A3A3C), fontWeight = FontWeight.SemiBold, fontSize = 16.sp, lineHeight = 22.sp, modifier = Modifier.padding(top = 8.dp))
+            if (sb.isNotEmpty()) Text(bold(sb), color = Color(0xFF4A3A3C), fontWeight = FontWeight.SemiBold, fontSize = 15.sp, lineHeight = 20.sp, modifier = Modifier.padding(top = 6.dp))
             if (p.isNotEmpty()) {
                 Text(
                     p, color = Color(0xFF5C101C), fontWeight = FontWeight.ExtraBold, fontSize = 14.sp,
@@ -541,9 +562,9 @@ private fun OptionGrid(key: String, options: List<ZapOpt>, cols: Int, enabled: B
         delay(60)
         runCatching { first.requestFocus() }
     }
-    Column(Modifier.alpha(if (enabled) 1f else 0.35f), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    Column(Modifier.alpha(if (enabled) 1f else 0.35f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         options.chunked(cols).forEachIndexed { r, row ->
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
                 row.forEachIndexed { c, o ->
                     val index = r * cols + c
                     OptionButton(
@@ -582,18 +603,19 @@ private fun OptionButton(o: ZapOpt, modifier: Modifier, focusRequester: FocusReq
         focusedColor = C.Accent,
         focusScale = 1.04f,
     ) { focused ->
-        Row(Modifier.padding(horizontal = 14.dp, vertical = 11.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             Box(
-                Modifier.size(28.dp).clip(CircleShape).background(if (focused) Color(0xFF2A1606) else iconBg),
+                Modifier.size(24.dp).clip(CircleShape).background(if (focused) Color(0xFF2A1606) else iconBg),
                 contentAlignment = Alignment.Center,
             ) {
-                Icon(icon, null, tint = if (focused) C.Accent else if (o.kind == OptKind.NORMAL) C.Text else Color(0xFF1B1012), modifier = Modifier.size(18.dp))
+                Icon(icon, null, tint = if (focused) C.Accent else if (o.kind == OptKind.NORMAL) C.Text else Color(0xFF1B1012), modifier = Modifier.size(16.dp))
             }
             Text(
                 o.text,
                 color = if (focused) Color(0xFF2A1606) else C.Text,
                 fontWeight = FontWeight.ExtraBold,
-                fontSize = 17.sp,
+                fontSize = 15.sp,
+                lineHeight = 19.sp,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.padding(start = 12.dp),
