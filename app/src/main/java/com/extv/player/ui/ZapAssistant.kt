@@ -33,6 +33,7 @@ import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -49,6 +50,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -340,6 +342,10 @@ fun ZapAssistant(onDismiss: () -> Unit, onAnyDesk: () -> Unit) {
     var cheer by remember { mutableStateOf(false) }
     var focusIndex by remember { mutableIntStateOf(0) }
     val scope = rememberCoroutineScope()
+    // Zap lit sa bulle, puis la réponse que l'abonné valide (demande de JONATHAN, pour les malvoyants).
+    val context = LocalContext.current
+    val voice = remember { ZapVoice(context) }
+    DisposableEffect(Unit) { onDispose { voice.stop() } }
 
     fun restoreIfNeeded() {
         if (changed && !solved) {
@@ -374,6 +380,7 @@ fun ZapAssistant(onDismiss: () -> Unit, onAnyDesk: () -> Unit) {
     }
     busyPose?.let { pose = it }
     val busy = busyPose != null
+    LaunchedEffect(say, sub, busy) { if (!busy) voice.enqueue(say, sub) }
 
     fun resolve(target: String): String {
         var to = target
@@ -417,6 +424,7 @@ fun ZapAssistant(onDismiss: () -> Unit, onAnyDesk: () -> Unit) {
         if (busy) return
         busyPose = ZapPose.WORK
         busyText = "Je m'en occupe…"
+        voice.enqueue(busyText)
         scope.launch {
             delay(1500)
             appliedProfile = profile
@@ -474,7 +482,10 @@ fun ZapAssistant(onDismiss: () -> Unit, onAnyDesk: () -> Unit) {
                         cols = cols,
                         enabled = !busy,
                         onFocus = { focusIndex = it },
-                        onClick = { o -> if (o.to == ACT) act() else go(o.to, o.react) },
+                        onClick = { o ->
+                            if (!busy) voice.say(o.text)
+                            if (o.to == ACT) act() else go(o.to, o.react)
+                        },
                     )
                 }
                 }

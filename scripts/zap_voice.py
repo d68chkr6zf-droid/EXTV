@@ -1,0 +1,92 @@
+"""Voix de Zap : fabrique un fichier MP3 par phrase de l'assistant (ui/ZapAssistant.kt).
+
+Voix choisie par JONATHAN le 02/12/2026 : Piper fr_FR « upmc » medium, locutrice 0 (Jessica),
+rendue très aiguë (hauteur × 1,38). Chaque phrase est rangée dans app/src/main/assets/zap/ sous le
+nom <sha1(texte)[:12]>.mp3 ; l'appli calcule le même nom (ZapVoice.kt) pour la retrouver.
+Lancé par .github/workflows/zap-voice.yml quand les textes changent (branches d'essai seulement).
+"""
+import hashlib, re, subprocess, urllib.request, wave
+from pathlib import Path
+from piper import PiperVoice, SynthesisConfig
+
+SRC = Path("app/src/main/java/com/extv/player/ui/ZapAssistant.kt")
+OUT = Path("app/src/main/assets/zap")
+BASE = "https://huggingface.co/rhasspy/piper-voices/resolve/main/fr/fr_FR/upmc/medium"
+STEM = "fr_FR-upmc-medium"
+SPEAKER, PITCH = 0, 1.38
+
+
+def spoken(text: str) -> str:
+    """Même nettoyage que ZapVoice.clean() côté appli."""
+    return re.sub(r"\s+", " ", text.replace("**", "")).strip()
+
+
+# Prononciation (seulement pour la voix : le nom du fichier reste celui du texte affiché).
+SAY = [
+    (r"\bVLC\b", "V L C"), (r"\bFHD\b", "F H D"), (r"\bHD\b", "H D"), (r"\bSD\b", "S D"),
+    (r"\bEXTV\b", "E X T V"), (r"\b0000\b", "zéro zéro zéro zéro"), (r"\b4K\b", "4 K"),
+    (r"\bVOSTFR\b", "V O S T F R"), (r"\bVF\b", "V F"), (r"OpenSL ES", "Open S L E S"),
+    (r"AudioTrack", "Audio Track"), (r"Wi-Fi", "wifi"), (r"\bOK\b", "O K"), (r"AnyDesk", "Ani Desk"),
+    (r"YouTube", "You Tube"), (r"«\s*i\s*»", "i"), (r"›", ","), (r"…", "."),
+]
+
+
+def pronounce(text: str) -> str:
+    for a, b in SAY:
+        text = re.sub(a, b, text)
+    return text
+
+
+def key(text: str) -> str:
+    return hashlib.sha1(spoken(text).encode("utf-8")).hexdigest()[:12]
+
+
+def phrases() -> list[str]:
+    src = SRC.read_text(encoding="utf-8")
+    lits = re.findall(r'"((?:[^"\\]|\\.)*)"', src)
+    keep = set()
+    for s in lits:
+        s = s.replace('\\"', '"')
+        if "$" in s or not re.search(r"[A-Za-zÀ-ÿ]", s):
+            continue
+        if " " not in s and not s[:1].isupper():
+            continue  # identifiants internes (ch0, start, success…)
+        for p in ("1", "2"):
+            keep.add(spoken(s.replace("{p}", p)))
+    return sorted(keep)
+
+
+def main():
+    models = Path("voices"); models.mkdir(exist_ok=True)
+    for ext in (".onnx", ".onnx.json"):
+        dst = models / (STEM + ext)
+        if not dst.exists():
+            urllib.request.urlretrieve(f"{BASE}/{STEM}{ext}", dst)
+    OUT.mkdir(parents=True, exist_ok=True)
+    try:
+        card = urllib.request.urlopen(f"{BASE}/MODEL_CARD").read().decode("utf-8")
+    except Exception as e:  # noqa: BLE001
+        card = f"MODEL_CARD introuvable : {e}"
+    (OUT / "VOICE_LICENSE.txt").write_text(card, encoding="utf-8")
+
+    voice = PiperVoice.load(str(models / f"{STEM}.onnx"))
+    rate = voice.config.sample_rate
+    wanted = {key(t): t for t in phrases()}
+    for old in OUT.glob("*.mp3"):
+        if old.stem not in wanted:
+            old.unlink()
+    for k, text in wanted.items():
+        mp3 = OUT / f"{k}.mp3"
+        if mp3.exists():
+            continue
+        raw = models / "tmp.wav"
+        with wave.open(str(raw), "wb") as w:
+            voice.synthesize_wav(pronounce(text), w, syn_config=SynthesisConfig(speaker_id=SPEAKER, length_scale=0.95))
+        af = f"asetrate={rate}*{PITCH},aresample=24000,atempo={1 / PITCH * 1.05:.3f}"
+        subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-i", str(raw), "-af", af, "-ac", "1",
+                        "-c:a", "libmp3lame", "-b:a", "48k", str(mp3)], check=True)
+    print(f"{len(wanted)} phrases")
+
+
+if __name__ == "__main__":
+    main()

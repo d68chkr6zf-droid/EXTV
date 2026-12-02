@@ -1,17 +1,21 @@
-name: Zap voix (échantillons)
+name: Voix de Zap
 
-# Fabrique seulement des fichiers audio d'essai (artefact), ne publie rien.
+# Refabrique les phrases de Zap (assets/zap/*.mp3) quand ses textes changent, sur les branches d'essai
+# seulement : les fichiers arrivent ensuite sur main avec la branche. Ne publie aucune version.
 on:
   push:
+    branches-ignore:
+      - main
     paths:
-      - scripts/zap_voice_samples.py
+      - app/src/main/java/com/extv/player/ui/ZapAssistant.kt
+      - scripts/zap_voice.py
       - .github/workflows/zap-voice.yml
 
 permissions:
   contents: write
 
 jobs:
-  samples:
+  voice:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -20,12 +24,9 @@ jobs:
           python-version: "3.11"
       - run: sudo apt-get update -q && sudo apt-get install -y -q ffmpeg
       - run: pip install piper-tts==1.3.0
-      - run: python scripts/zap_voice_samples.py
-      # Les échantillons sont ajoutés à la branche d'essai pour pouvoir les écouter (jamais sur main).
-      - if: github.ref != 'refs/heads/main'
-        run: |
+      - run: python scripts/zap_voice.py
+      - run: |
           git config user.name "github-actions"
           git config user.email "github-actions@users.noreply.github.com"
-          git add zap-samples
-          git commit -m "Zap : échantillons de voix [skip ci]"
-          git push
+          git add -A app/src/main/assets/zap
+          git diff --cached --quiet || { git commit -m "Voix de Zap : phrases mises à jour"; git push; }
