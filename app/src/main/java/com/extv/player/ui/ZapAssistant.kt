@@ -1,0 +1,602 @@
+package com.extv.player.ui
+
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import com.extv.player.App
+import com.extv.player.data.LocalStore
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+
+// --- Arbre de dépannage --------------------------------------------------------------------------
+
+/**
+ * Réglages que Zap change lui-même (« Le faire pour moi ») : il connaît le code des réglages du lecteur
+ * mais ne l'affiche jamais. S'il n'y a pas de « Ça marche ! » à la fin, tout est remis comme avant.
+ */
+private enum class ZapFix { PROFILE, VLC, AUDIO_OPENSLES, HW_OFF, RELOAD }
+
+private enum class OptKind { NORMAL, YES, NO, ACTION }
+
+private class ZapOpt(val text: String, val to: String, val kind: OptKind = OptKind.NORMAL, val react: ZapPose? = null)
+
+private class ZapNode(
+    val pose: ZapPose,
+    val say: String,
+    val sub: String = "",
+    val path: String = "",
+    val step: Int,
+    val options: List<ZapOpt> = emptyList(),
+    val fix: ZapFix? = null,
+    val fixLabel: String = "",
+    val doneSay: String = "",
+    val next: String = "",
+    /** Fin sans solution : les réglages changés par Zap sont remis comme avant. */
+    val restore: Boolean = false,
+)
+
+private const val ACT = "@act"
+private const val CLOSE = "@close"
+private const val ANYDESK = "@anydesk"
+private const val TOTAL_STEPS = 8
+
+private fun ok(next: String) = listOf(
+    ZapOpt("Ça marche !", "success", OptKind.YES),
+    ZapOpt("Toujours pas", next, OptKind.NO, react = ZapPose.SHRUG),
+)
+
+/** {p} = numéro du profil proposé (2, ou 1 si l'abonné est déjà sur le profil 2). Gras entre **…**. */
+private val PROFILE_SUB = "Le profil {p} règle le lecteur autrement : certaines box lisent beaucoup mieux les chaînes avec."
+
+private val TREE: Map<String, ZapNode> = mapOf(
+    "start" to ZapNode(
+        ZapPose.WAVE, "Bonjour ! Moi c'est Zap.", "Dites-moi ce qui ne va pas, on va régler ça ensemble.", step = 0,
+        options = listOf(
+            ZapOpt("Une chaîne ne démarre pas", "ch0"),
+            ZapOpt("L'image se fige, ça coupe", "cu0"),
+            ZapOpt("Pas de son", "so1"),
+            ZapOpt("Le son mais pas d'image", "im0"),
+            ZapOpt("Un film ou une série ne se lance pas", "vo1"),
+            ZapOpt("Message d'erreur, rien ne charge", "ne1"),
+            ZapOpt("La télécommande répond mal", "te1"),
+            ZapOpt("Code parental oublié", "pc1"),
+            ZapOpt("Mise à jour", "mj0"),
+            ZapOpt("Autre problème", "tech"),
+        ),
+    ),
+
+    // Une chaîne ne démarre pas
+    "ch0" to ZapNode(ZapPose.THINK, "Une seule chaîne, ou toutes les chaînes ?", step = 1,
+        options = listOf(ZapOpt("Une seule chaîne", "ch1"), ZapOpt("Toutes les chaînes", "mu1"))),
+    "ch1" to ZapNode(ZapPose.POINT, "Essayez une autre qualité de la même chaîne.",
+        "Juste à côté dans la liste, il y a souvent la même chaîne en **FHD**, **HD** ou **SD**.", step = 2, options = ok("chP")),
+    "chP" to ZapNode(ZapPose.POINT, "Je vais passer vos réglages sur le profil {p}.", PROFILE_SUB, step = 3,
+        fix = ZapFix.PROFILE, fixLabel = "Passer sur le profil {p} pour moi",
+        doneSay = "C'est fait, vous êtes sur le profil {p}. Relancez la chaîne : ça marche ?", next = "ch2"),
+    "ch2" to ZapNode(ZapPose.POINT, "Je vais passer le lecteur sur VLC.",
+        "C'est l'autre lecteur de l'appli. Il lit certaines chaînes que le lecteur normal refuse.", step = 4,
+        fix = ZapFix.VLC, fixLabel = "Passer sur VLC pour moi",
+        doneSay = "C'est fait, le lecteur est sur VLC. Relancez la chaîne : ça marche ?", next = "ch4"),
+    "ch4" to ZapNode(ZapPose.SAD, "La chaîne est peut-être en panne chez le fournisseur.",
+        "Ça arrive, et en général ça revient tout seul. Réessayez dans 30 minutes. Je remets vos réglages comme avant.", step = 5,
+        restore = true,
+        options = listOf(ZapOpt("D'accord, je réessaie plus tard", "later", OptKind.YES), ZapOpt("C'est urgent, je veux de l'aide", "tech", OptKind.NO))),
+
+    // Le même abonnement sur un autre appareil
+    "mu1" to ZapNode(ZapPose.THINK, "Quelqu'un regarde-t-il avec le même abonnement sur un autre appareil ?",
+        "Une autre télé, un téléphone, une tablette…", step = 2,
+        options = listOf(ZapOpt("Oui, peut-être", "mu2"), ZapOpt("Non, personne", "ne1"))),
+    "mu2" to ZapNode(ZapPose.WOW, "Voilà sûrement le problème !",
+        "Un abonnement ne marche que sur **un seul écran à la fois**. Arrêtez l'autre appareil, attendez une minute, puis relancez la chaîne.",
+        step = 3, options = ok("chP")),
+
+    // Ça coupe, ça fige
+    "cu0" to ZapNode(ZapPose.THINK, "Ça coupe sur toutes les chaînes, ou une seule ?", step = 1,
+        options = listOf(ZapOpt("Une seule chaîne", "cu1"), ZapOpt("Toutes les chaînes", "cu2"))),
+    "cu1" to ZapNode(ZapPose.POINT, "Prenez la même chaîne dans une qualité plus légère.",
+        "La version **HD** ou **SD** demande moins d'Internet que la **FHD**.", step = 2, options = ok("cuP")),
+    "cu2" to ZapNode(ZapPose.THINK, "Quelqu'un utilise-t-il l'abonnement ailleurs en même temps ?", step = 2,
+        options = listOf(ZapOpt("Oui, peut-être", "mu2"), ZapOpt("Non", "cu3"))),
+    "cu3" to ZapNode(ZapPose.THINK, "Votre box TV est branchée comment à Internet ?", step = 3,
+        options = listOf(ZapOpt("En Wi-Fi", "cu4"), ZapOpt("Avec un câble", "cu6"), ZapOpt("Je ne sais pas", "cu4"))),
+    "cu4" to ZapNode(ZapPose.POINT, "Le Wi-Fi est souvent la cause des coupures.",
+        "Si vous pouvez, branchez un **câble Ethernet** entre la box TV et la box Internet. Sinon, rapprochez-les ou enlevez ce qui gêne entre les deux.",
+        step = 4, options = ok("cu6")),
+    "cu6" to ZapNode(ZapPose.POINT, "On redémarre tout.",
+        "Débranchez la **box Internet** 30 secondes, rebranchez, attendez que tout soit allumé. Puis faites pareil avec la **box TV**.",
+        step = 5, options = ok("cuP")),
+    "cuP" to ZapNode(ZapPose.POINT, "Je vais passer vos réglages sur le profil {p}.", PROFILE_SUB, step = 6,
+        fix = ZapFix.PROFILE, fixLabel = "Passer sur le profil {p} pour moi",
+        doneSay = "C'est fait, vous êtes sur le profil {p}. Regardez quelques minutes : c'est mieux ?", next = "cu5"),
+    "cu5" to ZapNode(ZapPose.POINT, "Je vais essayer le lecteur VLC.", "Il réagit différemment aux coupures.", step = 7,
+        fix = ZapFix.VLC, fixLabel = "Passer sur VLC pour moi",
+        doneSay = "C'est fait. Regardez quelques minutes : c'est mieux ?", next = "tech"),
+
+    // Pas de son
+    "so1" to ZapNode(ZapPose.POINT, "D'abord, vérifions le volume.",
+        "Le son n'est pas coupé sur la **télé** ? Ni sur la **box** ? Appuyez sur Volume + et sur la touche Muet des deux télécommandes.",
+        step = 1, options = ok("so2")),
+    "so2" to ZapNode(ZapPose.THINK, "Pas de son sur une seule chaîne, ou partout ?", step = 2,
+        options = listOf(ZapOpt("Une seule chaîne ou un seul film", "so3"), ZapOpt("Partout", "so4"))),
+    "so3" to ZapNode(ZapPose.POINT, "Changez la langue audio.",
+        "Pendant la lecture, appuyez sur **OK**, allez sur le **« i » doré**, puis choisissez une autre piste audio.",
+        path = "Lecture › OK › i › Audio", step = 3, options = ok("so4")),
+    "so4" to ZapNode(ZapPose.POINT, "Je vais passer le lecteur sur VLC.", step = 4,
+        fix = ZapFix.VLC, fixLabel = "Passer sur VLC pour moi", doneSay = "C'est fait. Relancez : vous avez le son ?", next = "so5"),
+    "so5" to ZapNode(ZapPose.POINT, "Je change la sortie audio de VLC.",
+        "On passe d'AudioTrack à OpenSL ES. Ça règle le son sur certaines box.", step = 5,
+        fix = ZapFix.AUDIO_OPENSLES, fixLabel = "Changer la sortie audio pour moi",
+        doneSay = "C'est fait. Relancez : vous avez le son ?", next = "rb1"),
+
+    // Le son mais pas d'image
+    "im0" to ZapNode(ZapPose.POINT, "Je vais passer vos réglages sur le profil {p}.",
+        "Quand on entend le son sans image, c'est souvent le lecteur qui coince.", step = 1,
+        fix = ZapFix.PROFILE, fixLabel = "Passer sur le profil {p} pour moi",
+        doneSay = "C'est fait, vous êtes sur le profil {p}. Relancez : l'image est revenue ?", next = "im1"),
+    "im1" to ZapNode(ZapPose.POINT, "Je vais passer le lecteur sur VLC.", step = 2,
+        fix = ZapFix.VLC, fixLabel = "Passer sur VLC pour moi", doneSay = "C'est fait. Relancez : l'image est revenue ?", next = "im2"),
+    "im2" to ZapNode(ZapPose.POINT, "Je coupe le décodage matériel de VLC.", "La box décodera l'image autrement.", step = 3,
+        fix = ZapFix.HW_OFF, fixLabel = "Le couper pour moi", doneSay = "C'est fait. Relancez : l'image est revenue ?", next = "rb1"),
+
+    // Films et séries
+    "vo1" to ZapNode(ZapPose.THINK, "Un seul film, ou aucun film ne marche ?", step = 1,
+        options = listOf(ZapOpt("Un seul film ou épisode", "vo2"), ZapOpt("Aucun ne marche", "ne1"))),
+    "vo2" to ZapNode(ZapPose.POINT, "Ce titre est peut-être abîmé chez le fournisseur.",
+        "Cherchez-le avec la loupe : il existe souvent en plusieurs versions (VF, VOSTFR, 4K…). Essayez-en une autre.",
+        step = 2, options = ok("vo3")),
+    "vo3" to ZapNode(ZapPose.POINT, "Je vais essayer le lecteur VLC.", step = 3,
+        fix = ZapFix.VLC, fixLabel = "Passer sur VLC pour moi", doneSay = "C'est fait. Relancez le film : ça marche ?", next = "tech"),
+
+    // Erreur, rien ne charge
+    "ne1" to ZapNode(ZapPose.THINK, "Internet marche-t-il sur la box ?", "Par exemple, est-ce que YouTube fonctionne ?", step = 3,
+        options = listOf(ZapOpt("Oui, YouTube marche", "ne3"), ZapOpt("Non, rien ne marche", "ne2"))),
+    "ne2" to ZapNode(ZapPose.POINT, "Le souci vient de la connexion Internet.",
+        "Débranchez la **box Internet** 30 secondes, puis rebranchez. Attendez 3 minutes et rouvrez EXTV.", step = 4, options = ok("tech")),
+    "ne3" to ZapNode(ZapPose.THINK, "Regardons votre abonnement.",
+        "Dans **Paramètres › Compte** : le statut est « Active » et la date d'expiration n'est pas passée ?",
+        path = "Accueil › Paramètres › Compte", step = 4,
+        options = listOf(ZapOpt("Oui, tout est bon", "ne4"), ZapOpt("Non, il est expiré", "exp"))),
+    "exp" to ZapNode(ZapPose.SAD, "Votre abonnement est terminé.",
+        "Votre technicien peut le renouveler. Dès que c'est fait, tout remarche.", step = 5, restore = true,
+        options = listOf(ZapOpt("Contacter mon technicien", "tech", OptKind.YES))),
+    "ne4" to ZapNode(ZapPose.POINT, "Je recharge les listes de chaînes.", step = 5,
+        fix = ZapFix.RELOAD, fixLabel = "Recharger pour moi", doneSay = "C'est fait, les listes sont rechargées. Ça marche ?", next = "rb1"),
+
+    // Télécommande
+    "te1" to ZapNode(ZapPose.POINT, "Changez les piles de la télécommande.",
+        "Des piles faibles font des touches qui répondent une fois sur deux.", step = 1, options = ok("te2")),
+    "te2" to ZapNode(ZapPose.POINT, "Visez bien la box.",
+        "Rien ne doit cacher la box : pas de meuble, de vitre ou d'objet devant.", step = 2, options = ok("rb1")),
+
+    // Code parental
+    "pc1" to ZapNode(ZapPose.WOW, "Le code parental de départ est 0000.",
+        "C'est lui qui ouvre les catégories adultes. Si vous l'avez changé et oublié, votre technicien peut le remettre.",
+        step = 1, options = ok("tech")),
+
+    // Mise à jour
+    "mj0" to ZapNode(ZapPose.THINK, "Que se passe-t-il avec la mise à jour ?", step = 1,
+        options = listOf(ZapOpt("Elle ne s'installe pas", "mj1"), ZapOpt("Je veux vérifier ma version", "mj3"))),
+    "mj1" to ZapNode(ZapPose.POINT, "Acceptez l'autorisation d'installer.",
+        "Si Android affiche « Autoriser cette source », choisissez **Autoriser**, puis revenez en arrière.", step = 2, options = ok("mj2")),
+    "mj2" to ZapNode(ZapPose.POINT, "Redémarrez la box et rouvrez EXTV.",
+        "La mise à jour reprend toute seule au démarrage.", step = 3, options = ok("tech")),
+    "mj3" to ZapNode(ZapPose.POINT, "Allez dans Paramètres › Application.",
+        "Choisissez **Rechercher une mise à jour**. S'il y en a une, elle s'installe toute seule.",
+        path = "Accueil › Paramètres › Application", step = 2, options = ok("tech")),
+
+    // Redémarrage
+    "rb1" to ZapNode(ZapPose.POINT, "Redémarrons la box TV.",
+        "Débranchez la prise de la box **30 secondes**, rebranchez, puis rouvrez EXTV.", step = 6, options = ok("tech")),
+
+    // Fins
+    "tech" to ZapNode(ZapPose.PHONE, "Je n'ai pas trouvé, mais votre technicien va vous aider.",
+        "Appelez-le. Il pourra voir votre écran à distance pour régler le problème.", step = 7, restore = true,
+        options = listOf(
+            ZapOpt("Préparer l'aide à distance (AnyDesk)", ANYDESK, OptKind.ACTION),
+            ZapOpt("Recommencer", "start"),
+            ZapOpt("Fermer", CLOSE),
+        )),
+    "success" to ZapNode(ZapPose.JOY, "Super ! C'est réparé.", "Bon visionnage ! Je reste là si vous avez besoin.", step = 8,
+        options = listOf(ZapOpt("Fermer", CLOSE, OptKind.YES), ZapOpt("J'ai un autre souci", "start"))),
+    "later" to ZapNode(ZapPose.OPEN, "D'accord, à tout à l'heure !", "Vos réglages sont remis comme avant.", step = 8, restore = true,
+        options = listOf(ZapOpt("Fermer", CLOSE, OptKind.YES), ZapOpt("Recommencer", "start"))),
+)
+
+// --- Réglages : appliquer, puis remettre comme avant ---------------------------------------------
+
+/** Réglages du lecteur au moment où l'abonné a ouvert l'assistant. */
+private data class PlayerSnapshot(
+    val engine: String, val matchFps: Boolean, val liveFormat: String, val audio: String, val hw: Boolean,
+) {
+    companion object {
+        fun of(s: LocalStore) = PlayerSnapshot(s.playerEngine, s.matchFrameRate, s.liveFormat, s.audioOutput, s.hwDecoding)
+    }
+
+    fun applyTo(s: LocalStore) {
+        val formatChanged = s.liveFormat != liveFormat
+        s.playerEngine = engine
+        s.matchFrameRate = matchFps
+        s.liveFormat = liveFormat
+        s.audioOutput = audio
+        s.hwDecoding = hw
+        if (formatChanged) App.instance.resetRepository()
+    }
+}
+
+/**
+ * Les deux profils de réglages (choix de JONATHAN, 02/12/2026).
+ * Profil 1 = réglages par défaut de l'appli. Profil 2 = lecteur Natif, 50/60 Hz activé, flux en MPEG-TS.
+ */
+private fun isProfile2(s: LocalStore) = s.playerEngine == "native" && s.matchFrameRate && s.liveFormat == "ts"
+
+private fun applyProfile(s: LocalStore, profile: Int) {
+    val formatBefore = s.liveFormat
+    s.playerEngine = "native"
+    if (profile == 2) {
+        s.matchFrameRate = true
+        s.liveFormat = "ts"
+    } else {
+        s.matchFrameRate = false
+        s.liveFormat = "m3u8"
+    }
+    if (s.liveFormat != formatBefore) App.instance.resetRepository()
+}
+
+/** Étape déjà sans objet (ex. le lecteur est déjà sur VLC) : Zap passe à la suivante. */
+private fun alreadyDone(fix: ZapFix, s: LocalStore) = when (fix) {
+    ZapFix.VLC -> s.playerEngine == "vlc"
+    ZapFix.AUDIO_OPENSLES -> s.audioOutput == "opensles"
+    ZapFix.HW_OFF -> !s.hwDecoding
+    ZapFix.PROFILE, ZapFix.RELOAD -> false
+}
+
+private fun applyFix(fix: ZapFix, s: LocalStore, profile: Int) {
+    when (fix) {
+        ZapFix.PROFILE -> applyProfile(s, profile)
+        ZapFix.VLC -> s.playerEngine = "vlc"
+        ZapFix.AUDIO_OPENSLES -> s.audioOutput = "opensles"
+        ZapFix.HW_OFF -> s.hwDecoding = false
+        ZapFix.RELOAD -> App.instance.resetRepository()
+    }
+}
+
+// --- Écran ---------------------------------------------------------------------------------------
+
+private class HistoryEntry(val id: String, val done: Boolean)
+
+/**
+ * Assistant de dépannage plein écran, ouvert par le bouton « Assistance ».
+ * @param onAnyDesk l'abonné veut l'aide à distance : l'appelant ouvre AnyDesk (ou sa préparation).
+ */
+@Composable
+fun ZapAssistant(onDismiss: () -> Unit, onAnyDesk: () -> Unit) {
+    val store = App.instance.store
+    val snapshot = remember { PlayerSnapshot.of(store) }
+    var changed by remember { mutableStateOf(false) }
+    var solved by remember { mutableStateOf(false) }
+
+    var current by remember { mutableStateOf("start") }
+    var done by remember { mutableStateOf(false) }
+    var appliedProfile by remember { mutableIntStateOf(2) }
+    val history = remember { mutableStateListOf<HistoryEntry>() }
+    var busyPose by remember { mutableStateOf<ZapPose?>(null) }
+    var busyText by remember { mutableStateOf("") }
+    var cheer by remember { mutableStateOf(false) }
+    var focusIndex by remember { mutableIntStateOf(0) }
+    val scope = rememberCoroutineScope()
+
+    fun restoreIfNeeded() {
+        if (changed && !solved) {
+            snapshot.applyTo(store)
+            changed = false
+        }
+    }
+
+    fun close() {
+        restoreIfNeeded()
+        onDismiss()
+    }
+
+    val node = TREE.getValue(current)
+    val profile = if (done) appliedProfile else if (isProfile2(store)) 1 else 2
+    fun fill(text: String) = text.replace("{p}", profile.toString())
+
+    val say: String
+    val sub: String
+    val path: String
+    val options: List<ZapOpt>
+    var pose: ZapPose
+    if (node.fix != null && !done) {
+        say = fill(node.say); sub = fill(node.sub); path = node.path; pose = node.pose
+        options = listOf(ZapOpt(fill(node.fixLabel), ACT, OptKind.ACTION), ZapOpt("Passer cette étape", node.next))
+    } else if (node.fix != null) {
+        say = fill(node.doneSay); sub = ""; path = ""; pose = if (cheer) ZapPose.JOY else ZapPose.OPEN
+        options = ok(node.next)
+    } else {
+        say = node.say; sub = node.sub; path = node.path; pose = node.pose
+        options = node.options
+    }
+    busyPose?.let { pose = it }
+    val busy = busyPose != null
+
+    fun resolve(target: String): String {
+        var to = target
+        // Saute les étapes déjà faites (lecteur déjà sur VLC, etc.).
+        while (true) {
+            val n = TREE[to] ?: break
+            val f = n.fix ?: break
+            if (alreadyDone(f, store)) to = n.next else break
+        }
+        return to
+    }
+
+    fun go(target: String, react: ZapPose?) {
+        if (busy) return
+        when (target) {
+            CLOSE -> { close(); return }
+            ANYDESK -> { restoreIfNeeded(); onAnyDesk(); return }
+        }
+        busyPose = react ?: ZapPose.THINK
+        busyText = ""
+        scope.launch {
+            delay(if (react != null) 850 else 550)
+            val to = resolve(target)
+            history.add(HistoryEntry(current, done))
+            if (to == "start") {
+                restoreIfNeeded()
+                solved = false
+                history.clear()
+            }
+            if (to == "success") solved = true
+            if (TREE[to]?.restore == true) restoreIfNeeded()
+            current = to
+            done = false
+            cheer = false
+            busyPose = null
+        }
+    }
+
+    fun act() {
+        val f = node.fix ?: return
+        if (busy) return
+        busyPose = ZapPose.WORK
+        busyText = "Je m'en occupe…"
+        scope.launch {
+            delay(1500)
+            appliedProfile = profile
+            applyFix(f, store, profile)
+            if (f != ZapFix.RELOAD) changed = true
+            history.add(HistoryEntry(current, false))
+            done = true
+            cheer = true
+            busyPose = null
+            delay(1300)
+            cheer = false
+        }
+    }
+
+    fun back() {
+        if (busy) return
+        if (history.isEmpty()) { close(); return }
+        val h = history.removeAt(history.lastIndex)
+        current = h.id
+        done = h.done
+    }
+
+    Dialog(
+        onDismissRequest = { back() },
+        properties = DialogProperties(usePlatformDefaultWidth = false, dismissOnClickOutside = false),
+    ) {
+        BoxWithConstraints(
+            Modifier
+                .fillMaxSize()
+                .background(Brush.radialGradient(listOf(Color(0xFF5C101C), Color(0xFF26080D), Color(0xFF120507)), radius = 1800f)),
+        ) {
+            val portrait = maxWidth < maxHeight
+            val cols = if (options.size > 4 && !portrait) 2 else 1
+            val rows = (options.size + cols - 1) / cols
+            val lookY = if (rows > 1) (focusIndex / cols).toFloat() / (rows - 1) * 10f - 2f else 3f
+            val lookX = 6f + (focusIndex % cols) * 3f
+            val stepCount = minOf(node.step, TOTAL_STEPS)
+
+            val panel: @Composable (Modifier) -> Unit = { mod ->
+                Column(mod, verticalArrangement = Arrangement.Center) {
+                    Bubble(if (busy) busyText else say, if (busy) "" else sub, if (busy) "" else path, busy, portrait)
+                    Spacer(Modifier.height(if (portrait) 14.dp else 20.dp))
+                    OptionGrid(
+                        key = "$current/$done",
+                        options = options,
+                        cols = cols,
+                        enabled = !busy,
+                        onFocus = { focusIndex = it },
+                        onClick = { o -> if (o.to == ACT) act() else go(o.to, o.react) },
+                    )
+                }
+            }
+
+            Column(Modifier.fillMaxSize().padding(horizontal = if (portrait) 16.dp else 36.dp, vertical = if (portrait) 16.dp else 22.dp)) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.size(9.dp).clip(CircleShape).background(C.Accent))
+                    Text("ASSISTANCE EXTV", color = C.Accent, fontWeight = FontWeight.Black, fontSize = 14.sp, letterSpacing = 1.5.sp, modifier = Modifier.padding(start = 10.dp))
+                    Spacer(Modifier.weight(1f))
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        repeat(TOTAL_STEPS) { i ->
+                            Box(Modifier.size(8.dp).clip(CircleShape).background(if (i < stepCount) C.Accent else Color(0x26FFFFFF)))
+                        }
+                    }
+                }
+                if (portrait) {
+                    ZapCharacter(pose, Modifier.fillMaxWidth().height(maxHeight * 0.3f), lookX, lookY)
+                    panel(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()))
+                } else {
+                    Row(Modifier.weight(1f).fillMaxWidth()) {
+                        ZapCharacter(pose, Modifier.weight(0.38f).fillMaxHeight().padding(vertical = 12.dp), lookX, lookY)
+                        Spacer(Modifier.width(12.dp))
+                        panel(Modifier.weight(0.62f).fillMaxHeight())
+                    }
+                    Text(
+                        "▲ ▼ ◀ ▶  choisir     OK  valider     Retour  question précédente",
+                        color = C.TextDim, fontSize = 12.sp, modifier = Modifier.align(Alignment.CenterHorizontally),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun Bubble(say: String, sub: String, path: String, busy: Boolean, portrait: Boolean) {
+    AnimatedContent(
+        targetState = Triple(say, sub, path) to busy,
+        transitionSpec = { (fadeIn() + slideInVertically { it / 12 }) togetherWith fadeOut() },
+        label = "bubble",
+    ) { (texts, isBusy) ->
+        val (s, sb, p) = texts
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(22.dp))
+                .background(C.Text)
+                .padding(horizontal = 26.dp, vertical = 20.dp),
+        ) {
+            if (s.isNotEmpty()) Text(s, color = Color(0xFF1B1012), fontWeight = FontWeight.Black, fontSize = if (portrait) 20.sp else 24.sp, lineHeight = if (portrait) 25.sp else 30.sp)
+            if (isBusy) Text("• • •", color = Color(0x991B1012), fontWeight = FontWeight.Black, fontSize = 22.sp)
+            if (sb.isNotEmpty()) Text(bold(sb), color = Color(0xFF4A3A3C), fontWeight = FontWeight.SemiBold, fontSize = 16.sp, lineHeight = 22.sp, modifier = Modifier.padding(top = 8.dp))
+            if (p.isNotEmpty()) {
+                Text(
+                    p, color = Color(0xFF5C101C), fontWeight = FontWeight.ExtraBold, fontSize = 14.sp,
+                    modifier = Modifier.padding(top = 10.dp).clip(RoundedCornerShape(8.dp)).background(Color(0x145C101C)).padding(horizontal = 10.dp, vertical = 3.dp),
+                )
+            }
+        }
+    }
+}
+
+private fun bold(text: String): AnnotatedString = buildAnnotatedString {
+    text.split("**").forEachIndexed { i, part ->
+        if (i % 2 == 1) withStyle(SpanStyle(fontWeight = FontWeight.Black, color = Color(0xFF5C101C))) { append(part) } else append(part)
+    }
+}
+
+@Composable
+private fun OptionGrid(key: String, options: List<ZapOpt>, cols: Int, enabled: Boolean, onFocus: (Int) -> Unit, onClick: (ZapOpt) -> Unit) {
+    val first = remember(key) { FocusRequester() }
+    LaunchedEffect(key) {
+        delay(60)
+        runCatching { first.requestFocus() }
+    }
+    Column(Modifier.alpha(if (enabled) 1f else 0.35f), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        options.chunked(cols).forEachIndexed { r, row ->
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                row.forEachIndexed { c, o ->
+                    val index = r * cols + c
+                    OptionButton(
+                        o,
+                        Modifier.weight(1f),
+                        focusRequester = if (index == 0) first else null,
+                        onFocus = { onFocus(index) },
+                        onClick = { if (enabled) onClick(o) },
+                    )
+                }
+                if (row.size < cols) Spacer(Modifier.weight(1f))
+            }
+        }
+    }
+}
+
+@Composable
+private fun OptionButton(o: ZapOpt, modifier: Modifier, focusRequester: FocusRequester?, onFocus: () -> Unit, onClick: () -> Unit) {
+    val (icon: ImageVector, iconBg: Color) = when (o.kind) {
+        OptKind.YES -> Icons.Default.Check to Color(0xFF6FCF8E)
+        OptKind.NO -> Icons.Default.Close to Color(0xFFF0A35B)
+        OptKind.ACTION -> Icons.Default.Star to C.Accent
+        OptKind.NORMAL -> when (o.to) {
+            "start" -> Icons.Default.Refresh to Color(0x24FFFFFF)
+            CLOSE -> Icons.Default.Close to Color(0x24FFFFFF)
+            else -> Icons.Default.KeyboardArrowRight to Color(0x24FFFFFF)
+        }
+    }
+    FocusTile(
+        onClick = onClick,
+        modifier = modifier,
+        focusRequester = focusRequester,
+        onFocus = onFocus,
+        shape = RoundedCornerShape(14.dp),
+        normalColor = if (o.kind == OptKind.ACTION) Color(0x33E6B450) else Color(0x14FFFFFF),
+        focusedColor = C.Accent,
+        focusScale = 1.04f,
+    ) { focused ->
+        Row(Modifier.padding(horizontal = 14.dp, vertical = 11.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                Modifier.size(28.dp).clip(CircleShape).background(if (focused) Color(0xFF2A1606) else iconBg),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(icon, null, tint = if (focused) C.Accent else if (o.kind == OptKind.NORMAL) C.Text else Color(0xFF1B1012), modifier = Modifier.size(18.dp))
+            }
+            Text(
+                o.text,
+                color = if (focused) Color(0xFF2A1606) else C.Text,
+                fontWeight = FontWeight.ExtraBold,
+                fontSize = 17.sp,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(start = 12.dp),
+            )
+        }
+    }
+}

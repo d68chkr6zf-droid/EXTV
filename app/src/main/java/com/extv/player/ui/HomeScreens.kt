@@ -252,6 +252,16 @@ fun HomeScreen(onNavigate: (String) -> Unit, onSwitchProfile: () -> Unit) {
     val context = LocalContext.current
     val activity = context as? Activity
     var askAnyDesk by remember { mutableStateOf(false) }
+    var showZap by remember { mutableStateOf(false) }
+    if (showZap) {
+        ZapAssistant(
+            onDismiss = { showZap = false },
+            onAnyDesk = {
+                showZap = false
+                if (!openAssistance(context)) askAnyDesk = true
+            },
+        )
+    }
     if (askAnyDesk) {
         AssistanceSetupDialog(
             onDismiss = { askAnyDesk = false },
@@ -409,7 +419,7 @@ fun HomeScreen(onNavigate: (String) -> Unit, onSwitchProfile: () -> Unit) {
             onProfiles = onSwitchProfile,
             onSettings = { onNavigate(Routes.SETTINGS) },
             onExit = { activity?.finish() },
-            onSupport = { if (!openAssistance(context)) askAnyDesk = true },
+            onSupport = { showZap = true },
         )
         Spacer(Modifier.height(if (compact || config.screenHeightDp < 500) 14.dp else 24.dp))
         if (grid) {

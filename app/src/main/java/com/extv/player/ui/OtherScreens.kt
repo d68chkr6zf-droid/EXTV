@@ -333,6 +333,7 @@ fun SettingsScreen(onLockedCategories: () -> Unit, onSwitchProfile: () -> Unit) 
     var keyDiagnostic by remember { mutableStateOf(false) }
     var supportInfo by remember { mutableStateOf<String?>(null) }
     var askAnyDesk by remember { mutableStateOf(false) }
+    var showZap by remember { mutableStateOf(false) }
     var assistanceReady by remember { mutableStateOf(RemoteSupport.nextStep(App.instance) == RemoteSupport.Step.READY) }
     // Retour d'une installation : « À préparer » devient « Ouvrir ».
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { assistanceReady = RemoteSupport.nextStep(App.instance) == RemoteSupport.Step.READY }
@@ -401,6 +402,8 @@ fun SettingsScreen(onLockedCategories: () -> Unit, onSwitchProfile: () -> Unit) 
             }
 
             Section("Assistance")
+            // Zap, l'assistant de dépannage animé (aussi ouvert par le bouton « Assistance » de l'accueil).
+            SettingRow("Assistant de dépannage (Zap)", "Ouvrir") { showZap = true }
             // Ouvre AnyDesk pour que l'installateur prenne la main à distance (ou propose de l'installer).
             SettingRow("Assistance à distance (AnyDesk)", if (assistanceReady) "Ouvrir" else "À préparer") {
                 if (openAssistance(context)) {
@@ -519,6 +522,20 @@ fun SettingsScreen(onLockedCategories: () -> Unit, onSwitchProfile: () -> Unit) 
         }
     }
 
+    if (showZap) {
+        ZapAssistant(
+            onDismiss = { showZap = false; tick++ },
+            onAnyDesk = {
+                showZap = false
+                tick++
+                if (openAssistance(context)) {
+                    supportInfo = "AnyDesk s'ouvre : donnez à votre installateur le numéro à 9 chiffres affiché, puis acceptez sa demande."
+                } else {
+                    askAnyDesk = true
+                }
+            },
+        )
+    }
     if (askAnyDesk) {
         AssistanceSetupDialog(
             onDismiss = { askAnyDesk = false },
