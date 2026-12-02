@@ -448,6 +448,7 @@ fun ZapAssistant(onDismiss: () -> Unit, onAnyDesk: () -> Unit) {
                 .background(Brush.radialGradient(listOf(Color(0xFF5C101C), Color(0xFF26080D), Color(0xFF120507)), radius = 1800f)),
         ) {
             val portrait = maxWidth < maxHeight
+            val screenHeight = maxHeight
             val cols = if (options.size > 4 && !portrait) 2 else 1
             val rows = (options.size + cols - 1) / cols
             val lookY = if (rows > 1) (focusIndex / cols).toFloat() / (rows - 1) * 10f - 2f else 3f
@@ -481,7 +482,7 @@ fun ZapAssistant(onDismiss: () -> Unit, onAnyDesk: () -> Unit) {
                     }
                 }
                 if (portrait) {
-                    ZapCharacter(pose, Modifier.fillMaxWidth().height(maxHeight * 0.3f), lookX, lookY)
+                    ZapCharacter(pose, Modifier.fillMaxWidth().height(screenHeight * 0.3f), lookX, lookY)
                     panel(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()))
                 } else {
                     Row(Modifier.weight(1f).fillMaxWidth()) {
