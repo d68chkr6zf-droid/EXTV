@@ -14,6 +14,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
@@ -198,13 +199,26 @@ private fun DrawScope.drawArm(shoulder: Offset, upper: Float, fore: Float, side:
     if (phone > 0f) {
         // Téléphone tenu contre l'oreille.
         rotate(upper + fore + 90f, pivot = hand) {
-            drawRoundRect(Color(0xFF1D1D22).copy(alpha = phone), Offset(hand.x - 6f, hand.y - 26f), Size(18f, 34f), androidx.compose.ui.geometry.CornerRadius(4f))
-            drawRoundRect(Gold.copy(alpha = phone), Offset(hand.x - 6f, hand.y - 26f), Size(18f, 34f), androidx.compose.ui.geometry.CornerRadius(4f), style = Stroke(2f))
-            drawRoundRect(Color(0xFF3B6FD8).copy(alpha = phone), Offset(hand.x - 3f, hand.y - 21f), Size(12f, 22f), androidx.compose.ui.geometry.CornerRadius(2f))
+            drawRoundRect(Color(0xFF1D1D22).copy(alpha = phone), Offset(hand.x - 6f, hand.y - 26f), Size(18f, 34f), CornerRadius(4f))
+            drawRoundRect(Gold.copy(alpha = phone), Offset(hand.x - 6f, hand.y - 26f), Size(18f, 34f), CornerRadius(4f), style = Stroke(2f))
+            drawRoundRect(Color(0xFF3B6FD8).copy(alpha = phone), Offset(hand.x - 3f, hand.y - 21f), Size(12f, 22f), CornerRadius(2f))
         }
     }
-    drawOval(Color(0xFFF4F6F9), Offset(hand.x - 14f, hand.y - 12f), Size(28f, 24f))
-    drawOval(Outline, Offset(hand.x - 14f, hand.y - 12f), Size(28f, 24f), style = Stroke(2f))
+    if (side < 0f) {
+        // Télécommande dans la main gauche, toujours tenue droite (pointée vers le haut de l'écran).
+        val top = Offset(hand.x - 8f, hand.y - 30f)
+        drawRoundRect(Color(0xFF26262C), top, Size(16f, 52f), CornerRadius(6f))
+        drawRoundRect(Color(0xFF50505A), top, Size(16f, 52f), CornerRadius(6f), style = Stroke(1.5f))
+        drawCircle(Color(0xFFE5484D), 2.6f, Offset(hand.x, hand.y - 24f))
+        drawCircle(Gold, 4.2f, Offset(hand.x, hand.y - 14f))
+        drawCircle(Color(0xFF8A8A96), 2f, Offset(hand.x - 3.5f, hand.y + 15f))
+        drawCircle(Color(0xFF8A8A96), 2f, Offset(hand.x + 3.5f, hand.y + 15f))
+    }
+    // La main gauche serre la télécommande : un peu plus basse et plus plate, la télécommande dépasse au-dessus.
+    val palmTop = if (side < 0f) Offset(hand.x - 14f, hand.y - 6f) else Offset(hand.x - 14f, hand.y - 12f)
+    val palm = if (side < 0f) Size(28f, 18f) else Size(28f, 24f)
+    drawOval(Color(0xFFF4F6F9), palmTop, palm)
+    drawOval(Outline, palmTop, palm, style = Stroke(2f))
     // Pouce, vers le haut de la main.
     val thumb = hand + Offset(side * -4f, -12f)
     drawOval(Color(0xFFF4F6F9), Offset(thumb.x - 5f, thumb.y - 8f), Size(10f, 16f))
