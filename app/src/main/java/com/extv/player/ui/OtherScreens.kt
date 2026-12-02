@@ -404,6 +404,8 @@ fun SettingsScreen(onLockedCategories: () -> Unit, onSwitchProfile: () -> Unit) 
             Section("Assistance")
             // Zap, l'assistant de dépannage animé (aussi ouvert par le bouton « Assistance » de l'accueil).
             SettingRow("Assistant de dépannage (Zap)", "Ouvrir") { showZap = true }
+            // Licence de la voix (CC BY-SA 4.0) : attribution obligatoire.
+            InfoRow("Voix de Zap", "UPMC Jessica (MaryTTS), CC BY-SA 4.0")
             // Ouvre AnyDesk pour que l'installateur prenne la main à distance (ou propose de l'installer).
             SettingRow("Assistance à distance (AnyDesk)", if (assistanceReady) "Ouvrir" else "À préparer") {
                 if (openAssistance(context)) {
