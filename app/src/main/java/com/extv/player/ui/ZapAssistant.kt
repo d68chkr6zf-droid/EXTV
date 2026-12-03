@@ -123,7 +123,7 @@ private val PROFILE_SUB = "Le profil {p} règle le lecteur autrement : [certaine
 private val TREE: Map<String, ZapNode> = mapOf(
     // Zap vérifie d'abord l'appareil deviné (idée de JONATHAN) : la suite s'adapte à la réponse.
     "device" to ZapNode(
-        ZapPose.WAVE, "Bonjour ! Moi c'est Zap.", "On est bien sur [une télé ou un boîtier connecté|un téléphone ou une tablette], n'est-ce pas ?", step = 0,
+        ZapPose.POINT, "Bonjour ! Moi c'est Zap.", "On est bien sur [une télé ou un boîtier connecté|un téléphone ou une tablette], n'est-ce pas ?", step = 0,
         options = listOf(ZapOpt("Oui", "start", OptKind.YES), ZapOpt("Non", FLIP, OptKind.NO, react = ZapPose.WOW)),
     ),
     "start" to ZapNode(
@@ -557,6 +557,7 @@ fun ZapAssistant(onDismiss: () -> Unit, onAnyDesk: () -> Unit) {
                 .background(Brush.radialGradient(listOf(Color(0xFF5C101C), Color(0xFF26080D), Color(0xFF120507)), radius = 1800f)),
         ) {
             val portrait = maxWidth < maxHeight
+            val showDevice = current == "device" && !busy
             val screenHeight = maxHeight
             val cols = if (options.size > 4 && !portrait) 2 else 1
             val rows = (options.size + cols - 1) / cols
@@ -611,11 +612,20 @@ fun ZapAssistant(onDismiss: () -> Unit, onAnyDesk: () -> Unit) {
                     }
                 }
                 if (portrait) {
-                    ZapCharacter(pose, Modifier.fillMaxWidth().height(screenHeight * 0.3f), lookX, lookY)
+                    Row(Modifier.fillMaxWidth().height(screenHeight * 0.3f)) {
+                        ZapCharacter(pose, Modifier.weight(1f).fillMaxHeight(), lookX, lookY)
+                        if (showDevice) ZapDevice(touch, Modifier.weight(0.8f).fillMaxHeight().padding(vertical = 18.dp))
+                    }
                     panel(Modifier.weight(1f).fillMaxWidth())
                 } else {
                     Row(Modifier.weight(1f).fillMaxWidth()) {
-                        ZapCharacter(pose, Modifier.weight(0.38f).fillMaxHeight().padding(vertical = 12.dp), lookX, lookY)
+                        if (showDevice) {
+                            // Question « On est bien sur… ? » : Zap se décale et montre l'appareil à sa droite.
+                            ZapCharacter(pose, Modifier.weight(0.22f).fillMaxHeight().padding(vertical = 12.dp), lookX, lookY)
+                            ZapDevice(touch, Modifier.weight(0.16f).fillMaxHeight().padding(vertical = 40.dp))
+                        } else {
+                            ZapCharacter(pose, Modifier.weight(0.38f).fillMaxHeight().padding(vertical = 12.dp), lookX, lookY)
+                        }
                         Spacer(Modifier.width(12.dp))
                         panel(Modifier.weight(0.62f).fillMaxHeight())
                     }
