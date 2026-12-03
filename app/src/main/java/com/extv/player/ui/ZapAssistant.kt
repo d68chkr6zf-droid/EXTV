@@ -845,7 +845,7 @@ private fun TouchChip(label: String, onClick: () -> Unit) {
 }
 
 /** Appareil deviné (Zap le fait confirmer) : une box, même déclarée comme tablette, n'a pas d'écran tactile. */
-private fun detectTouch(context: android.content.Context): Boolean {
+internal fun detectTouch(context: android.content.Context): Boolean {
     val pm = context.packageManager
     val tvMode = (context.resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_TYPE_MASK) ==
         android.content.res.Configuration.UI_MODE_TYPE_TELEVISION
