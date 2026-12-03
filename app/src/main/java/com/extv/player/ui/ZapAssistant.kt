@@ -403,7 +403,7 @@ private class HistoryEntry(val id: String, val done: Boolean)
 private const val TRY = "@try"
 /** Ce que Zap dit quand l'abonné choisit une réponse, en alternance. */
 private val ACKS = listOf("Ok !", "D'accord !")
-private const val TRY_SAY = "À tout de suite ! Essayez, puis revenez à l'accueil : je reviendrai tout seul pour savoir si ça marche."
+private const val TRY_SAY = "Allez essayer, et revenez me voir !"  // phrase de JONATHAN (03/12/2026)
 private const val RESUME_SAY = "Vous revoilà ! Alors, ça marche ?"
 
 /**
@@ -507,8 +507,8 @@ fun ZapAssistant(
         options = listOf(ZapOpt("Aller essayer", TRY, OptKind.TRY)) + options
     }
     if (resumed) {
-        // Retour après l'essai : rappel de la solution, puis la question.
-        sub = say
+        // Retour après l'essai : la question seule suffit (demande de JONATHAN, 03/12/2026).
+        sub = ""
         say = RESUME_SAY
         pose = ZapPose.WAVE
         options = options.filter { it.kind != OptKind.TRY }
