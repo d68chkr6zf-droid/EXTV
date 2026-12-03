@@ -98,6 +98,15 @@ fun LiveScreen() {
     val app = App.instance
     val repo = app.repository() ?: return
     val context = LocalContext.current
+    // Tablette et smartphone (pas les box) : TV en direct toujours à l'horizontale (demande de JONATHAN,
+    // 03/12/2026), comme sur la télé. On remet l'orientation d'avant en quittant l'écran.
+    androidx.compose.runtime.DisposableEffect(Unit) {
+        val activity = context as? android.app.Activity
+        val touch = detectTouch(context)
+        val before = activity?.requestedOrientation
+        if (touch && activity != null) activity.requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+        onDispose { if (touch && activity != null && before != null) activity.requestedOrientation = before }
+    }
     val toast = rememberToast()
     val wide = windowSize() != WindowSize.Compact
     var favVersion by remember { mutableIntStateOf(0) }

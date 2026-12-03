@@ -1,5 +1,8 @@
 package com.extv.player.ui
 
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.draw.drawBehind
 import android.app.Activity
 import androidx.compose.foundation.background
 import com.extv.player.data.AccountInfo
@@ -525,17 +528,51 @@ private fun TopBar(
     }
 }
 
-/** Bouton « Assistance » en haut à droite : ouvre AnyDesk pour une aide à distance (ou propose de l'installer). */
+/**
+ * Bouton « Assistant Zap » en haut à droite : ouvre Zap. Tête de Zap qui cligne des yeux, et une étincelle
+ * dorée qui fait sans arrêt le tour du bouton pour signaler sa présence (option 3 choisie par JONATHAN).
+ */
 @Composable
 private fun SupportButton(compact: Boolean, size: androidx.compose.ui.unit.Dp, onClick: () -> Unit) {
+    val spin = androidx.compose.animation.core.rememberInfiniteTransition(label = "zapSpark")
+    val angle by spin.animateFloat(
+        0f, 360f,
+        androidx.compose.animation.core.infiniteRepeatable(
+            androidx.compose.animation.core.tween(3000, easing = androidx.compose.animation.core.LinearEasing),
+        ),
+        label = "angle",
+    )
     FocusTile(onClick = onClick, modifier = Modifier.height(size), shape = RoundedCornerShape(size / 2), normalColor = C.Surface2, focusScale = 1.08f) { focused ->
+        // L'angle n'est lu qu'au dessin : seule la bordure est redessinée, rien n'est recomposé.
+        Box(
+            Modifier.matchParentSize().drawBehind {
+                val w = 2.dp.toPx()
+                val cx = this.size.width / 2
+                val cy = this.size.height / 2
+                val gold = C.Accent.toArgb()
+                val clear = android.graphics.Color.TRANSPARENT
+                val shader = android.graphics.SweepGradient(
+                    cx, cy,
+                    intArrayOf(clear, clear, android.graphics.Color.argb(40, 232, 176, 75), gold, android.graphics.Color.WHITE, clear),
+                    floatArrayOf(0f, 0.75f, 0.8f, 0.92f, 0.95f, 0.97f),
+                )
+                shader.setLocalMatrix(android.graphics.Matrix().apply { setRotate(angle, cx, cy) })
+                drawRoundRect(
+                    androidx.compose.ui.graphics.ShaderBrush(shader),
+                    topLeft = androidx.compose.ui.geometry.Offset(w / 2, w / 2),
+                    size = androidx.compose.ui.geometry.Size(this.size.width - w, this.size.height - w),
+                    cornerRadius = androidx.compose.ui.geometry.CornerRadius((this.size.height - w) / 2),
+                    style = androidx.compose.ui.graphics.drawscope.Stroke(w),
+                )
+            },
+        )
         Row(
-            Modifier.align(Alignment.Center).padding(horizontal = if (compact) 10.dp else 16.dp),
+            Modifier.align(Alignment.Center).padding(start = if (compact) 4.dp else 5.dp, end = if (compact) 4.dp else 16.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Icon(Icons.Default.Call, contentDescription = "Assistance à distance", tint = C.Accent, modifier = Modifier.size(size * 0.42f))
+            ZapHead(Modifier.size(size * 0.78f))
             if (!compact) {
-                Text("Assistance", color = if (focused) C.Text else C.TextDim, modifier = Modifier.padding(start = 8.dp), maxLines = 1)
+                Text("Assistant Zap", color = if (focused) C.Text else C.TextDim, modifier = Modifier.padding(start = 8.dp), maxLines = 1)
             }
         }
     }

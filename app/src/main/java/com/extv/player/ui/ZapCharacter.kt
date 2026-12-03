@@ -1,5 +1,6 @@
 package com.extv.player.ui
 
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -337,5 +338,29 @@ private fun DrawScope.drawSparks(alpha: Float, t: Float) {
     listOf(Triple(45f, 77f, 17f), Triple(262f, 53f, 13f), Triple(271f, 180f, 10f)).forEachIndexed { i, (x, y, r) ->
         val pulse = 0.8f + 0.25f * sin(t * 6f + i * 2f)
         drawPath(star(x, y, r * pulse), Gold.copy(alpha = alpha))
+    }
+}
+
+/**
+ * Tête de Zap seule (bouton « Assistant Zap » de l'accueil, demande de JONATHAN 03/12/2026), qui cligne
+ * des yeux. Seul le dessin est refait à chaque image : l'écran autour n'est pas recomposé.
+ */
+@Composable
+fun ZapHead(modifier: Modifier = Modifier) {
+    val t = androidx.compose.animation.core.rememberInfiniteTransition(label = "zapHead")
+    val cycle by t.animateFloat(
+        0f, 1f,
+        androidx.compose.animation.core.infiniteRepeatable(tween(4600, easing = androidx.compose.animation.core.LinearEasing)),
+        label = "blink",
+    )
+    Canvas(modifier) {
+        // Tête : cercle de rayon 80 centré en (150, 104) dans le dessin de 300 × 430.
+        val s = size.minDimension / 168f
+        translate(size.width / 2 - 150f * s, size.height / 2 - 104f * s) {
+            scale(s, s, pivot = Offset.Zero) {
+                val blink = cycle in 0.93f..0.97f
+                drawHead(0f, 0f, 1f, blink, 0f, 0f, 0f, Mouth.SMILE)
+            }
+        }
     }
 }
