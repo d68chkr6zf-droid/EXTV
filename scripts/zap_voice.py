@@ -5,7 +5,7 @@ rendue très aiguë (hauteur × 1,38). Chaque phrase est rangée dans app/src/ma
 nom <sha1(texte)[:12]>.mp3 ; l'appli calcule le même nom (ZapVoice.kt) pour la retrouver.
 Lancé par .github/workflows/zap-voice.yml quand les textes changent (branches d'essai seulement).
 """
-import hashlib, re, subprocess, urllib.request, wave
+import hashlib, json, re, subprocess, urllib.request, wave
 from pathlib import Path
 from piper import PiperVoice, SynthesisConfig
 
@@ -23,6 +23,7 @@ def spoken(text: str) -> str:
 
 # Prononciation (seulement pour la voix : le nom du fichier reste celui du texte affiché).
 SAY = [
+    (r"(?i)\bmise à jour", "mizeu à jour"),  # sinon « mis' à jour » (remarque de JONATHAN)
     (r"\bVLC\b", "V L C"), (r"\bFHD\b", "F H D"), (r"\bHD\b", "H D"), (r"\bSD\b", "S D"),
     (r"\bEXTV\b", "E X T V"), (r"\b0000\b", "zéro zéro zéro zéro"), (r"\b4K\b", "4 K"),
     (r"\bVOSTFR\b", "V O S T F R"), (r"\bVF\b", "V F"), (r"OpenSL ES", "Open S L E S"),
@@ -78,12 +79,15 @@ def main():
     voice = PiperVoice.load(str(models / f"{STEM}.onnx"))
     rate = voice.config.sample_rate
     wanted = {key(t): t for t in phrases()}
+    manifest_path = Path("scripts/zap_voice_manifest.json")
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8")) if manifest_path.exists() else {}
     for old in OUT.glob("*.mp3"):
         if old.stem not in wanted:
             old.unlink()
     for k, text in wanted.items():
         mp3 = OUT / f"{k}.mp3"
-        if mp3.exists():
+        # Refait la phrase si sa prononciation a changé (manifeste hors de l'APK).
+        if mp3.exists() and manifest.get(k) == pronounce(text):
             continue
         raw = models / "tmp.wav"
         with wave.open(str(raw), "wb") as w:
@@ -91,6 +95,7 @@ def main():
         af = f"asetrate={rate}*{PITCH},aresample=24000,atempo={1 / PITCH * 1.05:.3f}"
         subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-i", str(raw), "-af", af, "-ac", "1",
                         "-c:a", "libmp3lame", "-b:a", "48k", str(mp3)], check=True)
+    manifest_path.write_text(json.dumps({k: pronounce(t) for k, t in sorted(wanted.items())}, ensure_ascii=False, indent=0), encoding="utf-8")
     print(f"{len(wanted)} phrases")
 
 
