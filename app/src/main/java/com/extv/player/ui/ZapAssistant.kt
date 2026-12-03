@@ -270,9 +270,11 @@ private val TREE: Map<String, ZapNode> = mapOf(
         "Dans **Paramètres › Compte** : le statut est « Active » et la date d'expiration n'est pas passée ?",
         path = "Accueil › Paramètres › Compte", step = 4,
         options = listOf(ZapOpt("Oui, tout est bon", "ne4"), ZapOpt("Non, il est expiré", "exp"))),
+    // Date passée : Zap propose de rappeler le conseiller (demande de JONATHAN, 03/12/2026).
     "exp" to ZapNode(ZapPose.SAD, "Votre abonnement est terminé.",
-        "Votre technicien peut le renouveler. Dès que c'est fait, tout remarche.", step = 5, restore = true,
-        options = listOf(ZapOpt("Contacter mon technicien", "tech", OptKind.YES))),
+        "Rappelez votre conseiller : il peut le renouveler. Dès que c'est fait, tout remarche.",
+        path = "Terminé le {d}", step = 5, restore = true,
+        options = listOf(ZapOpt("D'accord, je rappelle mon conseiller", CLOSE, OptKind.YES), ZapOpt("Recommencer", "start"))),
     "ne4" to ZapNode(ZapPose.POINT, "Je recharge les listes de chaînes.", step = 5,
         fix = ZapFix.RELOAD, fixLabel = "Recharger pour moi", doneSay = "C'est fait, les listes sont rechargées. Ça marche ?", next = "rb1"),
 
