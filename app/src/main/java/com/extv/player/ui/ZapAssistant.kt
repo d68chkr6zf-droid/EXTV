@@ -422,9 +422,14 @@ fun ZapAssistant(onDismiss: () -> Unit, onAnyDesk: () -> Unit) {
     val node = TREE.getValue(current)
     val profile = if (done) appliedProfile else if (isProfile2(store)) 1 else 2
     // Smartphone ou tablette : pas de télécommande, textes adaptés et écran au doigt.
+    // Détection sans rien demander : une box (même mal déclarée comme tablette) n'a pas d'écran tactile.
     val touch = remember {
-        (context.resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_TYPE_MASK) !=
+        val pm = context.packageManager
+        val tvMode = (context.resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_TYPE_MASK) ==
             android.content.res.Configuration.UI_MODE_TYPE_TELEVISION
+        val leanback = pm.hasSystemFeature(android.content.pm.PackageManager.FEATURE_LEANBACK)
+        val touchscreen = pm.hasSystemFeature(android.content.pm.PackageManager.FEATURE_TOUCHSCREEN)
+        touchscreen && !tvMode && !leanback
     }
     fun fill(text: String) = adapt(text, touch).replace("{p}", profile.toString())
 
