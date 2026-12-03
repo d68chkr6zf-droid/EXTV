@@ -192,7 +192,7 @@ private val TREE: Map<String, ZapNode> = mapOf(
 
     // Pas de son
     "so1" to ZapNode(ZapPose.POINT, "D'abord, vérifions le volume.",
-        "[Le son n'est pas coupé sur la **télé** ? Ni sur la **box** ? Appuyez sur Volume + et sur la touche Muet des deux télécommandes.|Montez le volume avec les boutons sur le côté de l'appareil, et vérifiez qu'il n'est pas en mode silencieux. Un casque ou une enceinte Bluetooth branchés peuvent aussi prendre le son.]",
+        "[Le son n'est pas coupé sur la **télé** ? Ni sur la **box** ? Sur les deux télécommandes, appuyez d'abord sur **Muet**, puis sur **Volume +** : le son revient et le volume s'affiche à l'écran.|Montez le volume avec les boutons sur le côté de l'appareil, et vérifiez qu'il n'est pas en mode silencieux. Un casque ou une enceinte Bluetooth branchés peuvent aussi prendre le son.]",
         step = 1, options = ok("so2")),
     "so2" to ZapNode(ZapPose.THINK, "Pas de son sur une seule chaîne, ou partout ?", step = 2,
         options = listOf(
