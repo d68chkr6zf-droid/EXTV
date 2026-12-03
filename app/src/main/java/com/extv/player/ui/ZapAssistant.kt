@@ -507,8 +507,8 @@ fun ZapAssistant(
         options = listOf(ZapOpt("Aller essayer", TRY, OptKind.TRY)) + options
     }
     if (resumed) {
-        // Retour après l'essai : rappel de la solution, puis la question.
-        sub = say
+        // Retour après l'essai : la question seule suffit (demande de JONATHAN, 03/12/2026).
+        sub = ""
         say = RESUME_SAY
         pose = ZapPose.WAVE
         options = options.filter { it.kind != OptKind.TRY }
