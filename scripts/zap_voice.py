@@ -5,8 +5,11 @@ rendue très aiguë (hauteur × 1,38). Chaque phrase est rangée dans app/src/ma
 nom <sha1(texte)[:12]>.mp3 ; l'appli calcule le même nom (ZapVoice.kt) pour la retrouver.
 Lancé par .github/workflows/zap-voice.yml quand les textes changent (branches d'essai seulement).
 """
-import hashlib, json, re, subprocess, urllib.request, wave
+import hashlib, io, json, re, subprocess, urllib.request, wave
 from pathlib import Path
+import numpy as np
+import parselmouth
+from parselmouth.praat import call
 from piper import PiperVoice, SynthesisConfig
 
 SRC = Path("app/src/main/java/com/extv/player/ui/ZapAssistant.kt")
@@ -37,6 +40,82 @@ def pronounce(text: str) -> str:
     for a, b in SAY:
         text = re.sub(a, b, text)
     return text
+
+
+# Ponctuation (demande de JONATHAN, 03/12/2026, version « marquée » choisie) : Piper lit tout sur le même ton,
+# alors chaque morceau entre deux signes est lu à part, puis sa hauteur est retouchée : la voix monte sur « ? »,
+# prend de l'élan sur « ! », descend sur « . », remonte un peu sur « , » « ; » « : », avec une pause après.
+STYLE = dict(q=1.45, ex=1.16, fall=0.86, comma=1.10, pause={",": .26, ";": .34, ":": .34, ".": .55, "?": .58, "!": .55})
+PROSODY = "ponctuation-c"
+CHUNK = re.compile(r".+?(?:[,;:.!?]+(?=\s|$)|$)")
+
+
+def synth(voice, text, cfg):
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as w:
+        voice.synthesize_wav(text, w, syn_config=cfg)
+    buf.seek(0)
+    with wave.open(buf, "rb") as r:
+        a = np.frombuffer(r.readframes(r.getnframes()), dtype=np.int16).astype(np.float64) / 32768
+    return a
+
+
+def trim(a, rate):
+    thr = max(1e-4, np.abs(a).max() * 0.02)
+    idx = np.where(np.abs(a) > thr)[0]
+    if len(idx) == 0:
+        return a
+    m = int(0.03 * rate)
+    return a[max(0, idx[0] - m): idx[-1] + m]
+
+
+def contour(a, rate, f):
+    """f(k, t, dur) -> facteur de hauteur, k = position dans la phrase (0 → 1)."""
+    snd = parselmouth.Sound(a, sampling_frequency=rate)
+    man = call(snd, "To Manipulation", 0.01, 75, 600)
+    tier = call(man, "Extract pitch tier")
+    n = call(tier, "Get number of points")
+    if n < 2:
+        return a
+    pts = [(call(tier, "Get time from index", i + 1), call(tier, "Get value at index", i + 1)) for i in range(n)]
+    call(tier, "Remove points between", 0, snd.duration)
+    end = pts[-1][0]
+    for t, v in pts:
+        call(tier, "Add point", t, v * f(t, end))
+    call([tier, man], "Replace pitch tier")
+    return call(man, "Get resynthesis (overlap-add)").values[0]
+
+
+def ramp(t, end, span, top):
+    start = end - span
+    if t <= start:
+        return 1.0
+    k = min(1.0, (t - start) / span)
+    return 1 + (top - 1) * k * k
+
+
+def speak(voice, text, st=STYLE):
+    rate = voice.config.sample_rate
+    cfg = SynthesisConfig(speaker_id=SPEAKER, length_scale=0.95)
+    out = []
+    for m in CHUNK.finditer(text.strip()):
+        part = m.group(0).strip()
+        if not re.search(r"\w", part):
+            continue
+        mark = re.search(r"([,;:.!?])[,;:.!?]*$", part)
+        mark = mark.group(1) if mark else "."
+        a = trim(synth(voice, part, cfg), rate)
+        if mark == "?":
+            a = contour(a, rate, lambda t, e: ramp(t, e, 0.55, st["q"]))
+        elif mark == "!":
+            a = contour(a, rate, lambda t, e: st["ex"] * ramp(t, e, 0.40, 0.94))
+        elif mark == ".":
+            a = contour(a, rate, lambda t, e: ramp(t, e, 0.45, st["fall"]))
+        else:
+            a = contour(a, rate, lambda t, e: ramp(t, e, 0.30, st["comma"]))
+        out.append(a)
+        out.append(np.zeros(int(st["pause"][mark] * rate)))
+    return np.concatenate(out[:-1] + [np.zeros(int(0.1 * rate))]), rate
 
 
 def key(text: str) -> str:
@@ -87,15 +166,17 @@ def main():
     for k, text in wanted.items():
         mp3 = OUT / f"{k}.mp3"
         # Refait la phrase si sa prononciation a changé (manifeste hors de l'APK).
-        if mp3.exists() and manifest.get(k) == pronounce(text):
+        if mp3.exists() and manifest.get(k) == f"{PROSODY}|{pronounce(text)}":
             continue
+        a, r = speak(voice, pronounce(text))
         raw = models / "tmp.wav"
         with wave.open(str(raw), "wb") as w:
-            voice.synthesize_wav(pronounce(text), w, syn_config=SynthesisConfig(speaker_id=SPEAKER, length_scale=0.95))
+            w.setnchannels(1); w.setsampwidth(2); w.setframerate(r)
+            w.writeframes((np.clip(a, -1, 1) * 32767).astype(np.int16).tobytes())
         af = f"asetrate={rate}*{PITCH},aresample=24000,atempo={1 / PITCH * 1.05:.3f}"
         subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-i", str(raw), "-af", af, "-ac", "1",
                         "-c:a", "libmp3lame", "-b:a", "48k", str(mp3)], check=True)
-    manifest_path.write_text(json.dumps({k: pronounce(t) for k, t in sorted(wanted.items())}, ensure_ascii=False, indent=0), encoding="utf-8")
+    manifest_path.write_text(json.dumps({k: f"{PROSODY}|{pronounce(t)}" for k, t in sorted(wanted.items())}, ensure_ascii=False, indent=0), encoding="utf-8")
     print(f"{len(wanted)} phrases")
 
 
