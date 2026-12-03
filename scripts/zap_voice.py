@@ -27,6 +27,7 @@ def spoken(text: str) -> str:
 # Prononciation (seulement pour la voix : le nom du fichier reste celui du texte affiché).
 SAY = [
     (r"(?i)\bmise à jour", "miza jour"),  # liaison fluide choisie par JONATHAN (03/12/2026)
+    (r"^Ok !$", "Oké !"),  # « OK » de Zap après une réponse
     (r"\bVLC\b", "V L C"), (r"\bFHD\b", "F H D"), (r"\bHD\b", "H D"), (r"\bSD\b", "S D"),
     (r"\bEXTV\b", "E X T V"), (r"\b0000\b", "zéro zéro zéro zéro"), (r"\b4K\b", "4 K"),
     (r"\bVOSTFR\b", "V O S T F R"), (r"\bVF\b", "V F"), (r"OpenSL ES", "Open S L E S"),

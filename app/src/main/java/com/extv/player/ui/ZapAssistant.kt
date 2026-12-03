@@ -394,6 +394,8 @@ private fun applyFix(fix: ZapFix, s: LocalStore, profile: Int) {
 private class HistoryEntry(val id: String, val done: Boolean)
 
 private const val TRY = "@try"
+/** Ce que Zap dit quand l'abonné choisit une réponse, en alternance. */
+private val ACKS = listOf("Ok !", "D'accord !")
 private const val TRY_SAY = "À tout de suite ! Essayez, puis revenez à l'accueil : je reviendrai tout seul pour savoir si ça marche."
 private const val RESUME_SAY = "Vous revoilà ! Alors, ça marche ?"
 
@@ -448,6 +450,7 @@ fun ZapAssistant(
     var cheer by remember { mutableStateOf(false) }
     var focusIndex by remember { mutableIntStateOf(0) }
     val scope = rememberCoroutineScope()
+    var ackTurn by remember { mutableIntStateOf(0) }
     // Zap lit sa bulle, puis la réponse que l'abonné valide (demande de JONATHAN, pour les malvoyants).
     val context = LocalContext.current
     val voice = remember { ZapVoice(context) }
@@ -670,7 +673,12 @@ fun ZapAssistant(
                         autoFocus = !touch,
                         onFocus = { focusIndex = it },
                         onClick = { o ->
-                            if (!busy) voice.say(o.text)
+                            // Zap ne répète pas la réponse : il dit « OK » ou « D'accord », chacun son tour (demande de
+                            // JONATHAN). Pas pour les boutons qui ont déjà leur propre phrase (« Je m'en occupe… »).
+                            if (!busy && o.kind != OptKind.ACTION && o.kind != OptKind.TRY) {
+                                voice.say(ACKS[ackTurn % ACKS.size])
+                                ackTurn++
+                            }
                             if (o.to == ACT) act() else go(o.to, o.react)
                         },
                     )
