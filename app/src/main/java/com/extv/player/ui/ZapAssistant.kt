@@ -109,6 +109,7 @@ private fun adapt(text: String, touch: Boolean): String =
 private const val ACT = "@act"
 private const val CLOSE = "@close"
 private const val ANYDESK = "@anydesk"
+private const val FLIP = "@flip"
 private const val TOTAL_STEPS = 8
 
 private fun ok(next: String) = listOf(
@@ -120,8 +121,13 @@ private fun ok(next: String) = listOf(
 private val PROFILE_SUB = "Le profil {p} règle le lecteur autrement : [certaines box|certains appareils] lisent beaucoup mieux les chaînes avec."
 
 private val TREE: Map<String, ZapNode> = mapOf(
+    // Zap vérifie d'abord l'appareil deviné (idée de JONATHAN) : la suite s'adapte à la réponse.
+    "device" to ZapNode(
+        ZapPose.WAVE, "Bonjour ! Moi c'est Zap.", "On est bien sur [une télé ou un boîtier connecté|un téléphone ou une tablette], n'est-ce pas ?", step = 0,
+        options = listOf(ZapOpt("Oui", "start", OptKind.YES), ZapOpt("Non", FLIP, OptKind.NO, react = ZapPose.WOW)),
+    ),
     "start" to ZapNode(
-        ZapPose.WAVE, "Bonjour ! Moi c'est Zap.", "Dites-moi ce qui ne va pas, on va régler ça ensemble.", step = 0,
+        ZapPose.OPEN, "Dites-moi ce qui ne va pas.", "On va régler ça ensemble.", step = 0,
         options = listOf(
             ZapOpt("Une chaîne ne démarre pas", "ch0"),
             ZapOpt("L'image se fige, ça coupe", "cu0"),
@@ -367,7 +373,7 @@ private const val RESUME_SAY = "Vous revoilà ! Alors, ça marche ?"
 object ZapSession {
     internal class Saved(
         val current: String, val done: Boolean, val appliedProfile: Int, val history: List<Pair<String, Boolean>>,
-        val snapshot: Any, val changed: Boolean, val at: Long = System.currentTimeMillis(),
+        val snapshot: Any, val changed: Boolean, val touch: Boolean, val at: Long = System.currentTimeMillis(),
     )
 
     @Volatile internal var saved: Saved? = null
@@ -390,7 +396,7 @@ fun ZapAssistant(onDismiss: () -> Unit, onAnyDesk: () -> Unit) {
     var changed by remember { mutableStateOf(resumeFrom?.changed ?: false) }
     var solved by remember { mutableStateOf(false) }
 
-    var current by remember { mutableStateOf(resumeFrom?.current ?: "start") }
+    var current by remember { mutableStateOf(resumeFrom?.current ?: "device") }
     var done by remember { mutableStateOf(resumeFrom?.done ?: false) }
     var appliedProfile by remember { mutableIntStateOf(resumeFrom?.appliedProfile ?: 2) }
     val history = remember {
@@ -422,15 +428,7 @@ fun ZapAssistant(onDismiss: () -> Unit, onAnyDesk: () -> Unit) {
     val node = TREE.getValue(current)
     val profile = if (done) appliedProfile else if (isProfile2(store)) 1 else 2
     // Smartphone ou tablette : pas de télécommande, textes adaptés et écran au doigt.
-    // Détection sans rien demander : une box (même mal déclarée comme tablette) n'a pas d'écran tactile.
-    val touch = remember {
-        val pm = context.packageManager
-        val tvMode = (context.resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_TYPE_MASK) ==
-            android.content.res.Configuration.UI_MODE_TYPE_TELEVISION
-        val leanback = pm.hasSystemFeature(android.content.pm.PackageManager.FEATURE_LEANBACK)
-        val touchscreen = pm.hasSystemFeature(android.content.pm.PackageManager.FEATURE_TOUCHSCREEN)
-        touchscreen && !tvMode && !leanback
-    }
+    var touch by remember { mutableStateOf(resumeFrom?.touch ?: detectTouch(context)) }
     fun fill(text: String) = adapt(text, touch).replace("{p}", profile.toString())
 
     var say: String
@@ -449,7 +447,7 @@ fun ZapAssistant(onDismiss: () -> Unit, onAnyDesk: () -> Unit) {
         options = node.options.map { ZapOpt(fill(it.text), it.to, it.kind, it.react) }.filter { it.text.isNotBlank() }
     }
     // Toute question « Ça marche ? » propose d'abord d'aller essayer.
-    if (options.any { it.kind == OptKind.YES } && options.any { it.kind == OptKind.NO }) {
+    if (current != "device" && options.any { it.kind == OptKind.YES } && options.any { it.kind == OptKind.NO }) {
         options = listOf(ZapOpt("Aller essayer", TRY, OptKind.TRY)) + options
     }
     if (resumed) {
@@ -480,12 +478,17 @@ fun ZapAssistant(onDismiss: () -> Unit, onAnyDesk: () -> Unit) {
         when (target) {
             CLOSE -> { close(); return }
             ANYDESK -> { restoreIfNeeded(); onAnyDesk(); return }
+            FLIP -> {
+                touch = !touch
+                go("start", react)
+                return
+            }
             TRY -> {
                 busyPose = ZapPose.WAVE
                 busyText = TRY_SAY
                 voice.enqueue(TRY_SAY)
                 ZapSession.saved = ZapSession.Saved(
-                    current, done, appliedProfile, history.map { it.id to it.done }, snapshot, changed,
+                    current, done, appliedProfile, history.map { it.id to it.done }, snapshot, changed, touch,
                 )
                 scope.launch {
                     delay(3500)
@@ -744,4 +747,14 @@ private fun TouchChip(label: String, onClick: () -> Unit) {
             .clickable(onClick = onClick)
             .padding(horizontal = 14.dp, vertical = 7.dp),
     )
+}
+
+/** Appareil deviné (Zap le fait confirmer) : une box, même déclarée comme tablette, n'a pas d'écran tactile. */
+private fun detectTouch(context: android.content.Context): Boolean {
+    val pm = context.packageManager
+    val tvMode = (context.resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_TYPE_MASK) ==
+        android.content.res.Configuration.UI_MODE_TYPE_TELEVISION
+    val leanback = pm.hasSystemFeature(android.content.pm.PackageManager.FEATURE_LEANBACK)
+    val touchscreen = pm.hasSystemFeature(android.content.pm.PackageManager.FEATURE_TOUCHSCREEN)
+    return touchscreen && !tvMode && !leanback
 }
