@@ -532,7 +532,7 @@ private fun TopBar(
     // Smartphone en portrait : pas la place dans la barre, « Assistant Zap » a sa propre ligne, écrit en entier.
     if (compact) {
         Row(Modifier.fillMaxWidth().padding(top = 10.dp), horizontalArrangement = Arrangement.End) {
-            SupportButton(40.dp, onSupport)
+            SupportButton(btn, onSupport)
         }
     }
     }
