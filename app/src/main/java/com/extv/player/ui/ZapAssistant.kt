@@ -6,6 +6,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -28,6 +29,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.Icon
@@ -74,7 +76,7 @@ import kotlinx.coroutines.launch
  */
 private enum class ZapFix { PROFILE, VLC, AUDIO_OPENSLES, HW_OFF, RELOAD }
 
-private enum class OptKind { NORMAL, YES, NO, ACTION }
+private enum class OptKind { NORMAL, YES, NO, ACTION, TRY }
 
 private class ZapOpt(val text: String, val to: String, val kind: OptKind = OptKind.NORMAL, val react: ZapPose? = null)
 
@@ -91,11 +93,31 @@ private class ZapNode(
     val next: String = "",
     /** Fin sans solution : les réglages changés par Zap sont remis comme avant. */
     val restore: Boolean = false,
+    /** Étape réservée aux box TV : sautée sur smartphone et tablette. */
+    val tvOnly: Boolean = false,
 )
+
+/**
+ * Textes qui changent selon l'appareil : « [version TV|version tactile] ». Une version tactile vide
+ * cache la réponse sur smartphone et tablette (ex. « La télécommande répond mal »).
+ */
+private val VARIANT = Regex("\\[([^|\\]]*)\\|([^\\]]*)]")
+
+private fun adapt(text: String, touch: Boolean): String =
+    VARIANT.replace(text) { if (touch) it.groupValues[2] else it.groupValues[1] }
 
 private const val ACT = "@act"
 private const val CLOSE = "@close"
 private const val ANYDESK = "@anydesk"
+private const val FLIP = "@flip"
+/** Ouvre la page Android « installer des applis inconnues » pour EXTV. */
+private const val PERM = "@perm"
+/** Relance l'installation de la mise à jour (seulement quand Zap est ouvert depuis sa fenêtre). */
+private const val RETRY = "@retry"
+/** Zap vérifie la version installée, puis va sur « mjOk », « mjNew » ou « mjErr ». */
+private const val VERSION = "@version"
+/** Lance la mise à jour trouvée par Zap (la fenêtre de mise à jour s'ouvre). */
+private const val UPDATE = "@update"
 private const val TOTAL_STEPS = 8
 
 private fun ok(next: String) = listOf(
@@ -104,19 +126,25 @@ private fun ok(next: String) = listOf(
 )
 
 /** {p} = numéro du profil proposé (2, ou 1 si l'abonné est déjà sur le profil 2). Gras entre **…**. */
-private val PROFILE_SUB = "Le profil {p} règle le lecteur autrement : certaines box lisent beaucoup mieux les chaînes avec."
+private val PROFILE_SUB = "Le profil {p} règle le lecteur autrement : [certaines box|certains appareils] lisent beaucoup mieux les chaînes avec."
 
 private val TREE: Map<String, ZapNode> = mapOf(
+    // Zap vérifie d'abord l'appareil deviné (idée de JONATHAN) : la suite s'adapte à la réponse.
+    "device" to ZapNode(
+        ZapPose.POINT, "Bonjour ! Moi c'est Zap.", "On est bien sur [une télé ou un boîtier connecté|un téléphone ou une tablette], n'est-ce pas ?", step = 0,
+        options = listOf(ZapOpt("Oui", "start", OptKind.YES), ZapOpt("Non", FLIP, OptKind.NO, react = ZapPose.WOW)),
+    ),
     "start" to ZapNode(
-        ZapPose.WAVE, "Bonjour ! Moi c'est Zap.", "Dites-moi ce qui ne va pas, on va régler ça ensemble.", step = 0,
+        ZapPose.OPEN, "Dites-moi ce qui ne va pas.", "On va régler ça ensemble.", step = 0,
         options = listOf(
             ZapOpt("Une chaîne ne démarre pas", "ch0"),
             ZapOpt("L'image se fige, ça coupe", "cu0"),
-            ZapOpt("Pas de son", "so1"),
+            ZapOpt("Pas de son", "so0"),
+            ZapOpt("Pas de son sur les films et séries", "sv1"),
             ZapOpt("Le son mais pas d'image", "im0"),
             ZapOpt("Un film ou une série ne se lance pas", "vo1"),
             ZapOpt("Message d'erreur, rien ne charge", "ne1"),
-            ZapOpt("La télécommande répond mal", "te1"),
+            ZapOpt("[La télécommande répond mal|]", "te1"),
             ZapOpt("Code parental oublié", "pc1"),
             ZapOpt("Mise à jour", "mj0"),
             ZapOpt("Autre problème", "tech"),
@@ -155,13 +183,13 @@ private val TREE: Map<String, ZapNode> = mapOf(
         "La version **HD** ou **SD** demande moins d'Internet que la **FHD**.", step = 2, options = ok("cuP")),
     "cu2" to ZapNode(ZapPose.THINK, "Quelqu'un utilise-t-il l'abonnement ailleurs en même temps ?", step = 2,
         options = listOf(ZapOpt("Oui, peut-être", "mu2"), ZapOpt("Non", "cu3"))),
-    "cu3" to ZapNode(ZapPose.THINK, "Votre box TV est branchée comment à Internet ?", step = 3,
-        options = listOf(ZapOpt("En Wi-Fi", "cu4"), ZapOpt("Avec un câble", "cu6"), ZapOpt("Je ne sais pas", "cu4"))),
+    "cu3" to ZapNode(ZapPose.THINK, "[Votre box TV est branchée comment à Internet ?|Votre appareil est connecté comment à Internet ?]", step = 3,
+        options = listOf(ZapOpt("En Wi-Fi", "cu4"), ZapOpt("[Avec un câble|En 4G ou 5G]", "cu6"), ZapOpt("Je ne sais pas", "cu4"))),
     "cu4" to ZapNode(ZapPose.POINT, "Le Wi-Fi est souvent la cause des coupures.",
-        "Si vous pouvez, branchez un **câble Ethernet** entre la box TV et la box Internet. Sinon, rapprochez-les ou enlevez ce qui gêne entre les deux.",
+        "[Si vous pouvez, branchez un **câble Ethernet** entre la box TV et la box Internet. Sinon, rapprochez-les ou enlevez ce qui gêne entre les deux.|Rapprochez-vous de la **box Internet**, ou essayez en **4G / 5G** pour comparer.]",
         step = 4, options = ok("cu6")),
     "cu6" to ZapNode(ZapPose.POINT, "On redémarre tout.",
-        "Débranchez la **box Internet** 30 secondes, rebranchez, attendez que tout soit allumé. Puis faites pareil avec la **box TV**.",
+        "Débranchez la **box Internet** 30 secondes, rebranchez, attendez que tout soit allumé. [Puis faites pareil avec la **box TV**.|Puis redémarrez votre **téléphone** ou votre **tablette**.]",
         step = 5, options = ok("cuP")),
     "cuP" to ZapNode(ZapPose.POINT, "Je vais passer vos réglages sur le profil {p}.", PROFILE_SUB, step = 6,
         fix = ZapFix.PROFILE, fixLabel = "Passer sur le profil {p} pour moi",
@@ -171,20 +199,43 @@ private val TREE: Map<String, ZapNode> = mapOf(
         doneSay = "C'est fait. Regardez quelques minutes : c'est mieux ?", next = "tech"),
 
     // Pas de son
+    // Zap parle avec le même volume que les vidéos : s'il est entendu, le son de l'appareil marche (idée de JONATHAN).
+    "so0" to ZapNode(ZapPose.WOW, "Est-ce que vous m'entendez parler ?",
+        "Je parle avec le même son que les chaînes et les films.", step = 1,
+        options = listOf(ZapOpt("Oui, je vous entends", "so2"), ZapOpt("Non, je ne vous entends pas", "so1"))),
     "so1" to ZapNode(ZapPose.POINT, "D'abord, vérifions le volume.",
-        "Le son n'est pas coupé sur la **télé** ? Ni sur la **box** ? Appuyez sur Volume + et sur la touche Muet des deux télécommandes.",
+        "[Le son n'est pas coupé sur la **télé** ? Ni sur la **box** ? Sur les deux télécommandes, appuyez d'abord sur **Muet**, puis sur **Volume +** : le son revient et le volume s'affiche à l'écran.|Montez le volume avec les boutons sur le côté de l'appareil, et vérifiez qu'il n'est pas en mode silencieux. Un casque ou une enceinte Bluetooth branchés peuvent aussi prendre le son.]",
         step = 1, options = ok("so2")),
     "so2" to ZapNode(ZapPose.THINK, "Pas de son sur une seule chaîne, ou partout ?", step = 2,
-        options = listOf(ZapOpt("Une seule chaîne ou un seul film", "so3"), ZapOpt("Partout", "so4"))),
+        options = listOf(
+            ZapOpt("Une seule chaîne ou un seul film", "so3"),
+            ZapOpt("Les films et séries, le direct a du son", "sv1"),
+            ZapOpt("Partout", "so4"),
+        )),
     "so3" to ZapNode(ZapPose.POINT, "Changez la langue audio.",
-        "Pendant la lecture, appuyez sur **OK**, allez sur le **« i » doré**, puis choisissez une autre piste audio.",
-        path = "Lecture › OK › i › Audio", step = 3, options = ok("so4")),
+        "Pendant la lecture, [appuyez sur **OK**|touchez l'écran], allez sur le **« i » doré**, puis choisissez une autre piste audio.",
+        path = "[Lecture › OK › i › Audio|Lecture › touchez l'écran › i › Audio]", step = 3, options = ok("so4")),
     "so4" to ZapNode(ZapPose.POINT, "Je vais passer le lecteur sur VLC.", step = 4,
         fix = ZapFix.VLC, fixLabel = "Passer sur VLC pour moi", doneSay = "C'est fait. Relancez : vous avez le son ?", next = "so5"),
     "so5" to ZapNode(ZapPose.POINT, "Je change la sortie audio de VLC.",
-        "On passe d'AudioTrack à OpenSL ES. Ça règle le son sur certaines box.", step = 5,
+        "On passe d'AudioTrack à OpenSL ES. Ça règle le son sur [certaines box|certains appareils].", step = 5,
         fix = ZapFix.AUDIO_OPENSLES, fixLabel = "Changer la sortie audio pour moi",
         doneSay = "C'est fait. Relancez : vous avez le son ?", next = "rb1"),
+
+    // Pas de son sur les films et séries, le direct a du son (souvent un son Dolby AC3 / E-AC3 / DTS)
+    "sv1" to ZapNode(ZapPose.POINT, "Choisissez une autre piste audio du film.",
+        "Pendant le film, [appuyez sur **OK**|touchez l'écran], allez sur le **« i » doré** et prenez une autre piste : de préférence **Stéréo** ou **AAC** plutôt que Dolby (AC3).",
+        path = "[Film › OK › i › Audio|Film › touchez l'écran › i › Audio]", step = 1, options = ok("sv2")),
+    "sv2" to ZapNode(ZapPose.POINT, "Je vais passer le lecteur sur VLC.",
+        "Les films ont souvent un son **Dolby** que [certaines box|certains appareils] ne savent pas lire. VLC le lit lui-même.", step = 2,
+        fix = ZapFix.VLC, fixLabel = "Passer sur VLC pour moi", doneSay = "C'est fait. Relancez le film : vous avez le son ?", next = "sv3"),
+    "sv3" to ZapNode(ZapPose.POINT, "Je change la sortie audio de VLC.",
+        "On passe d'AudioTrack à OpenSL ES. Ça règle le son sur [certaines box|certains appareils].", step = 3,
+        fix = ZapFix.AUDIO_OPENSLES, fixLabel = "Changer la sortie audio pour moi",
+        doneSay = "C'est fait. Relancez le film : vous avez le son ?", next = "sv4"),
+    "sv4" to ZapNode(ZapPose.POINT, "Réglez le son de la box en stéréo.",
+        "Dans les **Réglages** de la box, rubrique **Son** (ou Affichage et son) : choisissez **PCM** ou **Stéréo**, ou désactivez « Dolby / Passthrough ». Puis relancez le film.",
+        path = "Réglages de la box › Son", step = 4, tvOnly = true, options = ok("tech")),
 
     // Le son mais pas d'image
     "im0" to ZapNode(ZapPose.POINT, "Je vais passer vos réglages sur le profil {p}.",
@@ -193,7 +244,7 @@ private val TREE: Map<String, ZapNode> = mapOf(
         doneSay = "C'est fait, vous êtes sur le profil {p}. Relancez : l'image est revenue ?", next = "im1"),
     "im1" to ZapNode(ZapPose.POINT, "Je vais passer le lecteur sur VLC.", step = 2,
         fix = ZapFix.VLC, fixLabel = "Passer sur VLC pour moi", doneSay = "C'est fait. Relancez : l'image est revenue ?", next = "im2"),
-    "im2" to ZapNode(ZapPose.POINT, "Je coupe le décodage matériel de VLC.", "La box décodera l'image autrement.", step = 3,
+    "im2" to ZapNode(ZapPose.POINT, "Je coupe le décodage matériel de VLC.", "[La box|L'appareil] décodera l'image autrement.", step = 3,
         fix = ZapFix.HW_OFF, fixLabel = "Le couper pour moi", doneSay = "C'est fait. Relancez : l'image est revenue ?", next = "rb1"),
 
     // Films et séries
@@ -206,7 +257,7 @@ private val TREE: Map<String, ZapNode> = mapOf(
         fix = ZapFix.VLC, fixLabel = "Passer sur VLC pour moi", doneSay = "C'est fait. Relancez le film : ça marche ?", next = "tech"),
 
     // Erreur, rien ne charge
-    "ne1" to ZapNode(ZapPose.THINK, "Internet marche-t-il sur la box ?", "Par exemple, est-ce que YouTube fonctionne ?", step = 3,
+    "ne1" to ZapNode(ZapPose.THINK, "Internet marche-t-il sur [la box|votre appareil] ?", "Par exemple, est-ce que YouTube fonctionne ?", step = 3,
         options = listOf(ZapOpt("Oui, YouTube marche", "ne3"), ZapOpt("Non, rien ne marche", "ne2"))),
     "ne2" to ZapNode(ZapPose.POINT, "Le souci vient de la connexion Internet.",
         "Débranchez la **box Internet** 30 secondes, puis rebranchez. Attendez 3 minutes et rouvrez EXTV.", step = 4, options = ok("tech")),
@@ -233,18 +284,38 @@ private val TREE: Map<String, ZapNode> = mapOf(
 
     // Mise à jour
     "mj0" to ZapNode(ZapPose.THINK, "Que se passe-t-il avec la mise à jour ?", step = 1,
-        options = listOf(ZapOpt("Elle ne s'installe pas", "mj1"), ZapOpt("Je veux vérifier ma version", "mj3"))),
-    "mj1" to ZapNode(ZapPose.POINT, "Acceptez l'autorisation d'installer.",
-        "Si Android affiche « Autoriser cette source », choisissez **Autoriser**, puis revenez en arrière.", step = 2, options = ok("mj2")),
-    "mj2" to ZapNode(ZapPose.POINT, "Redémarrez la box et rouvrez EXTV.",
-        "La mise à jour reprend toute seule au démarrage.", step = 3, options = ok("tech")),
-    "mj3" to ZapNode(ZapPose.POINT, "Allez dans Paramètres › Application.",
-        "Choisissez **Rechercher une mise à jour**. S'il y en a une, elle s'installe toute seule.",
-        path = "Accueil › Paramètres › Application", step = 2, options = ok("tech")),
+        options = listOf(ZapOpt("Elle reste bloquée", "mj1"), ZapOpt("Vérifier si je suis à jour", VERSION))),
+    // Le bouton « Aide de Zap » de la fenêtre de mise à jour arrive directement ici (demande de JONATHAN).
+    "mj1" to ZapNode(ZapPose.THINK, "Qu'est-ce qu'Android vous affiche ?", step = 2,
+        options = listOf(
+            ZapOpt("Une fenêtre avec « Installer »", "mjI"),
+            ZapOpt("Une demande d'autorisation", "mjA"),
+            ZapOpt("Rien, ça reste sur « Patientez »", "mj2"),
+        )),
+    "mjI" to ZapNode(ZapPose.POINT, "Choisissez « Installer ».",
+        "[Avec les flèches, allez sur **Installer** (souvent en bas à droite), puis appuyez sur OK.|Touchez **Installer**, en bas de la fenêtre.] Surtout pas « Annuler ». EXTV se ferme quelques secondes, puis se rouvre tout seul.",
+        step = 3,
+        options = listOf(ZapOpt("Relancer l'installation", RETRY, OptKind.ACTION)) + ok("mj2")),
+    "mjA" to ZapNode(ZapPose.POINT, "Autorisez EXTV à installer sa mise à jour.",
+        "[Sur la page qui s'ouvre, allez sur **EXTV** ou **Autoriser cette source**, appuyez sur OK pour l'activer, puis sur Retour.|Sur la page qui s'ouvre, activez **Autoriser cette source**, puis revenez en arrière.] L'installation repart toute seule : choisissez alors **Installer**.",
+        step = 3,
+        options = listOf(ZapOpt("Ouvrir la page d'autorisation", PERM, OptKind.ACTION)) + ok("mj2")),
+    "mj2" to ZapNode(ZapPose.POINT, "Redémarrez [la box|l'appareil] et rouvrez EXTV.",
+        "La mise à jour reprend toute seule au démarrage.", step = 4, options = ok("tech")),
+    // Zap vérifie lui-même la version (demande de JONATHAN, 03/12/2026) et relance la mise à jour s'il en manque une.
+    "mjOk" to ZapNode(ZapPose.JOY, "Bonne nouvelle : EXTV est à jour !", "Vous avez déjà la dernière version, il n'y a rien à faire.",
+        path = "Version installée : {v}", step = 4,
+        options = listOf(ZapOpt("Fermer", CLOSE, OptKind.YES), ZapOpt("J'ai un autre souci", "start"))),
+    "mjNew" to ZapNode(ZapPose.POINT, "Une nouvelle version est prête : je lance la mise à jour.",
+        "La fenêtre de mise à jour va s'ouvrir. [Si Android le demande, allez sur **Installer** avec les flèches et appuyez sur OK.|Si Android le demande, touchez **Installer**.] EXTV se ferme quelques secondes, puis se rouvre tout seul.",
+        path = "Version installée : {v} › nouvelle version : {n}", step = 4,
+        options = listOf(ZapOpt("Lancer la mise à jour", UPDATE, OptKind.ACTION), ZapOpt("Plus tard", CLOSE))),
+    "mjErr" to ZapNode(ZapPose.SHRUG, "Je n'arrive pas à vérifier la version.", "Vérifiez qu'Internet fonctionne, puis réessayez.", step = 4,
+        options = listOf(ZapOpt("Réessayer", VERSION), ZapOpt("Toujours pas", "ne1", OptKind.NO, react = ZapPose.SHRUG))),
 
     // Redémarrage
-    "rb1" to ZapNode(ZapPose.POINT, "Redémarrons la box TV.",
-        "Débranchez la prise de la box **30 secondes**, rebranchez, puis rouvrez EXTV.", step = 6, options = ok("tech")),
+    "rb1" to ZapNode(ZapPose.POINT, "[Redémarrons la box TV.|Redémarrons votre appareil.]",
+        "[Débranchez la prise de la box **30 secondes**, rebranchez, puis rouvrez EXTV.|Éteignez complètement votre téléphone ou tablette, rallumez-le, puis rouvrez EXTV.]", step = 6, options = ok("tech")),
 
     // Fins
     "tech" to ZapNode(ZapPose.PHONE, "Je n'ai pas trouvé, mais votre technicien va vous aider.",
@@ -322,21 +393,56 @@ private fun applyFix(fix: ZapFix, s: LocalStore, profile: Int) {
 
 private class HistoryEntry(val id: String, val done: Boolean)
 
+private const val TRY = "@try"
+private const val TRY_SAY = "À tout de suite ! Essayez, puis revenez à l'accueil : je reviendrai tout seul pour savoir si ça marche."
+private const val RESUME_SAY = "Vous revoilà ! Alors, ça marche ?"
+
+/**
+ * « Aller essayer » (demande de JONATHAN) : Zap se range le temps que l'abonné essaie la solution, et
+ * garde la question en mémoire. Au retour sur l'accueil (ou au prochain appui sur Assistance), il revient
+ * sur la même question. Les réglages changés ne sont pas remis entre-temps. Oublié au bout de 2 heures.
+ */
+object ZapSession {
+    internal class Saved(
+        val current: String, val done: Boolean, val appliedProfile: Int, val history: List<Pair<String, Boolean>>,
+        val snapshot: Any, val changed: Boolean, val touch: Boolean, val at: Long = System.currentTimeMillis(),
+    )
+
+    @Volatile internal var saved: Saved? = null
+
+    /** Un essai est en cours : l'accueil rouvre Zap tout seul. */
+    fun pending(): Boolean = saved?.let { System.currentTimeMillis() - it.at < 2 * 3600_000L } ?: false
+
+    internal fun take(): Saved? = saved.also { saved = null }?.takeIf { System.currentTimeMillis() - it.at < 2 * 3600_000L }
+}
+
 /**
  * Assistant de dépannage plein écran, ouvert par le bouton « Assistance ».
  * @param onAnyDesk l'abonné veut l'aide à distance : l'appelant ouvre AnyDesk (ou sa préparation).
+ * @param startAt première question (« mj1 » depuis la fenêtre de mise à jour, sans « Aller essayer »).
+ * @param onRetryUpdate fenêtre de mise à jour : Zap se ferme et relance l'installation.
  */
 @Composable
-fun ZapAssistant(onDismiss: () -> Unit, onAnyDesk: () -> Unit) {
+fun ZapAssistant(
+    onDismiss: () -> Unit,
+    onAnyDesk: () -> Unit,
+    startAt: String = "device",
+    onRetryUpdate: (() -> Unit)? = null,
+) {
     val store = App.instance.store
-    val snapshot = remember { PlayerSnapshot.of(store) }
-    var changed by remember { mutableStateOf(false) }
+    val fromUpdate = onRetryUpdate != null
+    val resumeFrom = remember { if (fromUpdate) null else ZapSession.take() }
+    val snapshot = remember { (resumeFrom?.snapshot as? PlayerSnapshot) ?: PlayerSnapshot.of(store) }
+    var changed by remember { mutableStateOf(resumeFrom?.changed ?: false) }
     var solved by remember { mutableStateOf(false) }
 
-    var current by remember { mutableStateOf("start") }
-    var done by remember { mutableStateOf(false) }
-    var appliedProfile by remember { mutableIntStateOf(2) }
-    val history = remember { mutableStateListOf<HistoryEntry>() }
+    var current by remember { mutableStateOf(resumeFrom?.current ?: startAt) }
+    var done by remember { mutableStateOf(resumeFrom?.done ?: false) }
+    var appliedProfile by remember { mutableIntStateOf(resumeFrom?.appliedProfile ?: 2) }
+    val history = remember {
+        mutableStateListOf<HistoryEntry>().apply { resumeFrom?.history?.forEach { add(HistoryEntry(it.first, it.second)) } }
+    }
+    var resumed by remember { mutableStateOf(resumeFrom != null) }
     var busyPose by remember { mutableStateOf<ZapPose?>(null) }
     var busyText by remember { mutableStateOf("") }
     var cheer by remember { mutableStateOf(false) }
@@ -361,22 +467,39 @@ fun ZapAssistant(onDismiss: () -> Unit, onAnyDesk: () -> Unit) {
 
     val node = TREE.getValue(current)
     val profile = if (done) appliedProfile else if (isProfile2(store)) 1 else 2
-    fun fill(text: String) = text.replace("{p}", profile.toString())
+    // Smartphone ou tablette : pas de télécommande, textes adaptés et écran au doigt.
+    var touch by remember { mutableStateOf(resumeFrom?.touch ?: detectTouch(context)) }
+    var newVersion by remember { mutableStateOf<com.extv.player.data.Updater.Release?>(null) }
+    fun fill(text: String) = adapt(text, touch).replace("{p}", profile.toString())
+        .replace("{v}", com.extv.player.data.Updater.currentVersion).replace("{n}", newVersion?.versionName ?: "")
 
-    val say: String
-    val sub: String
+    var say: String
+    var sub: String
     val path: String
-    val options: List<ZapOpt>
+    var options: List<ZapOpt>
     var pose: ZapPose
     if (node.fix != null && !done) {
-        say = fill(node.say); sub = fill(node.sub); path = node.path; pose = node.pose
+        say = fill(node.say); sub = fill(node.sub); path = fill(node.path); pose = node.pose
         options = listOf(ZapOpt(fill(node.fixLabel), ACT, OptKind.ACTION), ZapOpt("Passer cette étape", node.next))
     } else if (node.fix != null) {
         say = fill(node.doneSay); sub = ""; path = ""; pose = if (cheer) ZapPose.JOY else ZapPose.OPEN
         options = ok(node.next)
     } else {
-        say = node.say; sub = node.sub; path = node.path; pose = node.pose
-        options = node.options
+        say = fill(node.say); sub = fill(node.sub); path = fill(node.path); pose = node.pose
+        options = node.options.map { ZapOpt(fill(it.text), it.to, it.kind, it.react) }
+            .filter { it.text.isNotBlank() && (it.to != RETRY || fromUpdate) }
+    }
+    // Toute question « Ça marche ? » propose d'abord d'aller essayer (sauf dans la fenêtre de mise à jour,
+    // qui bloque l'appli : l'abonné essaie avec « Relancer l'installation »).
+    if (current != "device" && !fromUpdate && options.any { it.kind == OptKind.YES } && options.any { it.kind == OptKind.NO }) {
+        options = listOf(ZapOpt("Aller essayer", TRY, OptKind.TRY)) + options
+    }
+    if (resumed) {
+        // Retour après l'essai : rappel de la solution, puis la question.
+        sub = say
+        say = RESUME_SAY
+        pose = ZapPose.WAVE
+        options = options.filter { it.kind != OptKind.TRY }
     }
     busyPose?.let { pose = it }
     val busy = busyPose != null
@@ -387,6 +510,7 @@ fun ZapAssistant(onDismiss: () -> Unit, onAnyDesk: () -> Unit) {
         // Saute les étapes déjà faites (lecteur déjà sur VLC, etc.).
         while (true) {
             val n = TREE[to] ?: break
+            if (touch && n.tvOnly) { to = n.options.firstOrNull { it.kind == OptKind.NO }?.to ?: "tech"; continue }
             val f = n.fix ?: break
             if (alreadyDone(f, store)) to = n.next else break
         }
@@ -398,7 +522,67 @@ fun ZapAssistant(onDismiss: () -> Unit, onAnyDesk: () -> Unit) {
         when (target) {
             CLOSE -> { close(); return }
             ANYDESK -> { restoreIfNeeded(); onAnyDesk(); return }
+            RETRY -> {
+                voice.stop()
+                onDismiss()
+                onRetryUpdate?.invoke()
+                return
+            }
+            VERSION -> {
+                resumed = false
+                busyPose = ZapPose.WORK
+                busyText = "Je vérifie votre version…"
+                voice.enqueue(busyText)
+                scope.launch {
+                    val started = System.currentTimeMillis()
+                    val result = runCatching { com.extv.player.data.Updater.check() }
+                    delay((1500 - (System.currentTimeMillis() - started)).coerceAtLeast(0))
+                    newVersion = result.getOrNull()
+                    if (current != "mjErr") history.add(HistoryEntry(current, done))
+                    current = when {
+                        result.isFailure -> "mjErr"
+                        newVersion == null -> "mjOk"
+                        else -> "mjNew"
+                    }
+                    done = false
+                    busyPose = null
+                }
+                return
+            }
+            UPDATE -> {
+                voice.stop()
+                onDismiss()
+                if (onRetryUpdate != null) onRetryUpdate() else newVersion?.let { com.extv.player.data.Updater.requested.value = it }
+                return
+            }
+            PERM -> {
+                runCatching { com.extv.player.data.Updater.openInstallPermission(context) }
+                // Au retour, l'installation repart : Zap explique déjà le bouton « Installer ».
+                history.add(HistoryEntry(current, done))
+                current = "mjI"
+                done = false
+                return
+            }
+            FLIP -> {
+                touch = !touch
+                go("start", react)
+                return
+            }
+            TRY -> {
+                busyPose = ZapPose.WAVE
+                busyText = TRY_SAY
+                voice.enqueue(TRY_SAY)
+                ZapSession.saved = ZapSession.Saved(
+                    current, done, appliedProfile, history.map { it.id to it.done }, snapshot, changed, touch,
+                )
+                scope.launch {
+                    delay(3500)
+                    onDismiss()
+                }
+                return
+            }
         }
+        resumed = false
         busyPose = react ?: ZapPose.THINK
         busyText = ""
         scope.launch {
@@ -441,6 +625,7 @@ fun ZapAssistant(onDismiss: () -> Unit, onAnyDesk: () -> Unit) {
 
     fun back() {
         if (busy) return
+        if (resumed) { resumed = false; return }
         if (history.isEmpty()) { close(); return }
         val h = history.removeAt(history.lastIndex)
         current = h.id
@@ -457,6 +642,7 @@ fun ZapAssistant(onDismiss: () -> Unit, onAnyDesk: () -> Unit) {
                 .background(Brush.radialGradient(listOf(Color(0xFF5C101C), Color(0xFF26080D), Color(0xFF120507)), radius = 1800f)),
         ) {
             val portrait = maxWidth < maxHeight
+            val showDevice = current == "device" && !busy
             val screenHeight = maxHeight
             val cols = if (options.size > 4 && !portrait) 2 else 1
             val rows = (options.size + cols - 1) / cols
@@ -481,6 +667,7 @@ fun ZapAssistant(onDismiss: () -> Unit, onAnyDesk: () -> Unit) {
                         options = options,
                         cols = cols,
                         enabled = !busy,
+                        autoFocus = !touch,
                         onFocus = { focusIndex = it },
                         onClick = { o ->
                             if (!busy) voice.say(o.text)
@@ -496,6 +683,13 @@ fun ZapAssistant(onDismiss: () -> Unit, onAnyDesk: () -> Unit) {
                     Box(Modifier.size(9.dp).clip(CircleShape).background(C.Accent))
                     Text("ASSISTANCE EXTV", color = C.Accent, fontWeight = FontWeight.Black, fontSize = 14.sp, letterSpacing = 1.5.sp, modifier = Modifier.padding(start = 10.dp))
                     Spacer(Modifier.weight(1f))
+                    if (touch) {
+                        // Au doigt : boutons Retour et Fermer (pas de touche Retour de télécommande).
+                        TouchChip("Retour") { back() }
+                        Spacer(Modifier.width(8.dp))
+                        TouchChip("Fermer") { close() }
+                        Spacer(Modifier.width(14.dp))
+                    }
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         repeat(TOTAL_STEPS) { i ->
                             Box(Modifier.size(8.dp).clip(CircleShape).background(if (i < stepCount) C.Accent else Color(0x26FFFFFF)))
@@ -503,16 +697,25 @@ fun ZapAssistant(onDismiss: () -> Unit, onAnyDesk: () -> Unit) {
                     }
                 }
                 if (portrait) {
-                    ZapCharacter(pose, Modifier.fillMaxWidth().height(screenHeight * 0.3f), lookX, lookY)
+                    Row(Modifier.fillMaxWidth().height(screenHeight * 0.3f)) {
+                        ZapCharacter(pose, Modifier.weight(1f).fillMaxHeight(), lookX, lookY)
+                        if (showDevice) ZapDevice(touch, Modifier.weight(0.8f).fillMaxHeight().padding(vertical = 18.dp))
+                    }
                     panel(Modifier.weight(1f).fillMaxWidth())
                 } else {
                     Row(Modifier.weight(1f).fillMaxWidth()) {
-                        ZapCharacter(pose, Modifier.weight(0.38f).fillMaxHeight().padding(vertical = 12.dp), lookX, lookY)
+                        if (showDevice) {
+                            // Question « On est bien sur… ? » : Zap se décale et montre l'appareil à sa droite.
+                            ZapCharacter(pose, Modifier.weight(0.22f).fillMaxHeight().padding(vertical = 12.dp), lookX, lookY)
+                            ZapDevice(touch, Modifier.weight(0.16f).fillMaxHeight().padding(vertical = 40.dp))
+                        } else {
+                            ZapCharacter(pose, Modifier.weight(0.38f).fillMaxHeight().padding(vertical = 12.dp), lookX, lookY)
+                        }
                         Spacer(Modifier.width(12.dp))
                         panel(Modifier.weight(0.62f).fillMaxHeight())
                     }
                     Text(
-                        "▲ ▼ ◀ ▶  choisir     OK  valider     Retour  question précédente",
+                        if (touch) "Touchez une réponse" else "▲ ▼ ◀ ▶  choisir     OK  valider     Retour  question précédente",
                         color = C.TextDim, fontSize = 12.sp, modifier = Modifier.align(Alignment.CenterHorizontally),
                     )
                 }
@@ -556,9 +759,10 @@ private fun bold(text: String): AnnotatedString = buildAnnotatedString {
 }
 
 @Composable
-private fun OptionGrid(key: String, options: List<ZapOpt>, cols: Int, enabled: Boolean, onFocus: (Int) -> Unit, onClick: (ZapOpt) -> Unit) {
+private fun OptionGrid(key: String, options: List<ZapOpt>, cols: Int, enabled: Boolean, autoFocus: Boolean, onFocus: (Int) -> Unit, onClick: (ZapOpt) -> Unit) {
     val first = remember(key) { FocusRequester() }
     LaunchedEffect(key) {
+        if (!autoFocus) return@LaunchedEffect
         delay(60)
         runCatching { first.requestFocus() }
     }
@@ -587,6 +791,7 @@ private fun OptionButton(o: ZapOpt, modifier: Modifier, focusRequester: FocusReq
         OptKind.YES -> Icons.Default.Check to Color(0xFF6FCF8E)
         OptKind.NO -> Icons.Default.Close to Color(0xFFF0A35B)
         OptKind.ACTION -> Icons.Default.Star to C.Accent
+        OptKind.TRY -> Icons.Default.PlayArrow to Color(0xFF7FB2FF)
         OptKind.NORMAL -> when (o.to) {
             "start" -> Icons.Default.Refresh to Color(0x24FFFFFF)
             CLOSE -> Icons.Default.Close to Color(0x24FFFFFF)
@@ -622,4 +827,29 @@ private fun OptionButton(o: ZapOpt, modifier: Modifier, focusRequester: FocusReq
             )
         }
     }
+}
+
+@Composable
+private fun TouchChip(label: String, onClick: () -> Unit) {
+    Text(
+        label,
+        color = C.Text,
+        fontWeight = FontWeight.ExtraBold,
+        fontSize = 14.sp,
+        modifier = Modifier
+            .clip(RoundedCornerShape(50))
+            .background(Color(0x22FFFFFF))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 7.dp),
+    )
+}
+
+/** Appareil deviné (Zap le fait confirmer) : une box, même déclarée comme tablette, n'a pas d'écran tactile. */
+private fun detectTouch(context: android.content.Context): Boolean {
+    val pm = context.packageManager
+    val tvMode = (context.resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_TYPE_MASK) ==
+        android.content.res.Configuration.UI_MODE_TYPE_TELEVISION
+    val leanback = pm.hasSystemFeature(android.content.pm.PackageManager.FEATURE_LEANBACK)
+    val touchscreen = pm.hasSystemFeature(android.content.pm.PackageManager.FEATURE_TOUCHSCREEN)
+    return touchscreen && !tvMode && !leanback
 }

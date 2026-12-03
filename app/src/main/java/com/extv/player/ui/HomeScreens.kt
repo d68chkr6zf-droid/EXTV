@@ -252,7 +252,8 @@ fun HomeScreen(onNavigate: (String) -> Unit, onSwitchProfile: () -> Unit) {
     val context = LocalContext.current
     val activity = context as? Activity
     var askAnyDesk by remember { mutableStateOf(false) }
-    var showZap by remember { mutableStateOf(false) }
+    // Retour à l'accueil après « Aller essayer » : Zap revient tout seul sur sa question.
+    var showZap by remember { mutableStateOf(ZapSession.pending()) }
     if (showZap) {
         ZapAssistant(
             onDismiss = { showZap = false },
