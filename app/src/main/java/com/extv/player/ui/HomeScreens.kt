@@ -1,6 +1,7 @@
 package com.extv.player.ui
 
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.draw.drawBehind
 import android.app.Activity
 import androidx.compose.foundation.background
@@ -528,36 +529,43 @@ private fun TopBar(
 }
 
 /**
- * Bouton « Assistant Zap » en haut à droite : ouvre Zap. Tête de Zap qui cligne des yeux, et un halo doré
- * qui part du bouton toutes les 2,6 s pour signaler sa présence (effet 1 choisi par JONATHAN).
+ * Bouton « Assistant Zap » en haut à droite : ouvre Zap. Tête de Zap qui cligne des yeux, et une étincelle
+ * dorée qui fait sans arrêt le tour du bouton pour signaler sa présence (option 3 choisie par JONATHAN).
  */
 @Composable
 private fun SupportButton(compact: Boolean, size: androidx.compose.ui.unit.Dp, onClick: () -> Unit) {
-    val pulse = androidx.compose.animation.core.rememberInfiniteTransition(label = "zapHalo")
-    val p by pulse.animateFloat(
-        0f, 1f,
+    val spin = androidx.compose.animation.core.rememberInfiniteTransition(label = "zapSpark")
+    val angle by spin.animateFloat(
+        0f, 360f,
         androidx.compose.animation.core.infiniteRepeatable(
-            androidx.compose.animation.core.tween(2600, easing = androidx.compose.animation.core.LinearEasing),
+            androidx.compose.animation.core.tween(3000, easing = androidx.compose.animation.core.LinearEasing),
         ),
-        label = "halo",
+        label = "angle",
     )
-    // La progression n'est lue qu'au dessin : seul le halo est redessiné, rien n'est recomposé.
-    val halo = Modifier.drawBehind {
-        val k = (p / 0.7f).coerceAtMost(1f)
-        val alpha = 0.6f * (1f - k)
-        if (alpha > 0f) {
-            val grow = 10.dp.toPx() * androidx.compose.animation.core.FastOutSlowInEasing.transform(k)
-            val w = 2.dp.toPx() + grow
-            drawRoundRect(
-                C.Accent.copy(alpha = alpha),
-                topLeft = androidx.compose.ui.geometry.Offset(-grow / 2, -grow / 2),
-                size = androidx.compose.ui.geometry.Size(this.size.width + grow, this.size.height + grow),
-                cornerRadius = androidx.compose.ui.geometry.CornerRadius((this.size.height + grow) / 2),
-                style = androidx.compose.ui.graphics.drawscope.Stroke(w),
-            )
-        }
-    }
-    FocusTile(onClick = onClick, modifier = Modifier.height(size).then(halo), shape = RoundedCornerShape(size / 2), normalColor = C.Surface2, focusScale = 1.08f) { focused ->
+    FocusTile(onClick = onClick, modifier = Modifier.height(size), shape = RoundedCornerShape(size / 2), normalColor = C.Surface2, focusScale = 1.08f) { focused ->
+        // L'angle n'est lu qu'au dessin : seule la bordure est redessinée, rien n'est recomposé.
+        Box(
+            Modifier.matchParentSize().drawBehind {
+                val w = 2.dp.toPx()
+                val cx = this.size.width / 2
+                val cy = this.size.height / 2
+                val gold = C.Accent.toArgb()
+                val clear = android.graphics.Color.TRANSPARENT
+                val shader = android.graphics.SweepGradient(
+                    cx, cy,
+                    intArrayOf(clear, clear, android.graphics.Color.argb(40, 232, 176, 75), gold, android.graphics.Color.WHITE, clear),
+                    floatArrayOf(0f, 0.75f, 0.8f, 0.92f, 0.95f, 0.97f),
+                )
+                shader.setLocalMatrix(android.graphics.Matrix().apply { setRotate(angle, cx, cy) })
+                drawRoundRect(
+                    androidx.compose.ui.graphics.ShaderBrush(shader),
+                    topLeft = androidx.compose.ui.geometry.Offset(w / 2, w / 2),
+                    size = androidx.compose.ui.geometry.Size(this.size.width - w, this.size.height - w),
+                    cornerRadius = androidx.compose.ui.geometry.CornerRadius((this.size.height - w) / 2),
+                    style = androidx.compose.ui.graphics.drawscope.Stroke(w),
+                )
+            },
+        )
         Row(
             Modifier.align(Alignment.Center).padding(start = if (compact) 4.dp else 5.dp, end = if (compact) 4.dp else 16.dp),
             verticalAlignment = Alignment.CenterVertically,
