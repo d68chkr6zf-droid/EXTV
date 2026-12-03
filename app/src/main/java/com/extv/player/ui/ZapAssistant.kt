@@ -114,6 +114,10 @@ private const val FLIP = "@flip"
 private const val PERM = "@perm"
 /** Relance l'installation de la mise à jour (seulement quand Zap est ouvert depuis sa fenêtre). */
 private const val RETRY = "@retry"
+/** Zap vérifie la version installée, puis va sur « mjOk », « mjNew » ou « mjErr ». */
+private const val VERSION = "@version"
+/** Lance la mise à jour trouvée par Zap (la fenêtre de mise à jour s'ouvre). */
+private const val UPDATE = "@update"
 private const val TOTAL_STEPS = 8
 
 private fun ok(next: String) = listOf(
@@ -280,7 +284,7 @@ private val TREE: Map<String, ZapNode> = mapOf(
 
     // Mise à jour
     "mj0" to ZapNode(ZapPose.THINK, "Que se passe-t-il avec la mise à jour ?", step = 1,
-        options = listOf(ZapOpt("Elle reste bloquée", "mj1"), ZapOpt("Je veux vérifier ma version", "mj3"))),
+        options = listOf(ZapOpt("Elle reste bloquée", "mj1"), ZapOpt("Vérifier si je suis à jour", VERSION))),
     // Le bouton « Aide de Zap » de la fenêtre de mise à jour arrive directement ici (demande de JONATHAN).
     "mj1" to ZapNode(ZapPose.THINK, "Qu'est-ce qu'Android vous affiche ?", step = 2,
         options = listOf(
@@ -298,9 +302,16 @@ private val TREE: Map<String, ZapNode> = mapOf(
         options = listOf(ZapOpt("Ouvrir la page d'autorisation", PERM, OptKind.ACTION)) + ok("mj2")),
     "mj2" to ZapNode(ZapPose.POINT, "Redémarrez [la box|l'appareil] et rouvrez EXTV.",
         "La mise à jour reprend toute seule au démarrage.", step = 4, options = ok("tech")),
-    "mj3" to ZapNode(ZapPose.POINT, "Allez dans Paramètres › Application.",
-        "Choisissez **Rechercher une mise à jour**. S'il y en a une, elle s'installe toute seule.",
-        path = "Accueil › Paramètres › Application", step = 2, options = ok("tech")),
+    // Zap vérifie lui-même la version (demande de JONATHAN, 03/12/2026) et relance la mise à jour s'il en manque une.
+    "mjOk" to ZapNode(ZapPose.JOY, "Bonne nouvelle : EXTV est à jour !", "Vous avez déjà la dernière version, il n'y a rien à faire.",
+        path = "Version installée : {v}", step = 4,
+        options = listOf(ZapOpt("Fermer", CLOSE, OptKind.YES), ZapOpt("J'ai un autre souci", "start"))),
+    "mjNew" to ZapNode(ZapPose.POINT, "Une nouvelle version est prête : je lance la mise à jour.",
+        "La fenêtre de mise à jour va s'ouvrir. [Si Android le demande, allez sur **Installer** avec les flèches et appuyez sur OK.|Si Android le demande, touchez **Installer**.] EXTV se ferme quelques secondes, puis se rouvre tout seul.",
+        path = "Version installée : {v} › nouvelle version : {n}", step = 4,
+        options = listOf(ZapOpt("Lancer la mise à jour", UPDATE, OptKind.ACTION), ZapOpt("Plus tard", CLOSE))),
+    "mjErr" to ZapNode(ZapPose.SHRUG, "Je n'arrive pas à vérifier la version.", "Vérifiez qu'Internet fonctionne, puis réessayez.", step = 4,
+        options = listOf(ZapOpt("Réessayer", VERSION), ZapOpt("Toujours pas", "ne1", OptKind.NO, react = ZapPose.SHRUG))),
 
     // Redémarrage
     "rb1" to ZapNode(ZapPose.POINT, "[Redémarrons la box TV.|Redémarrons votre appareil.]",
@@ -458,7 +469,9 @@ fun ZapAssistant(
     val profile = if (done) appliedProfile else if (isProfile2(store)) 1 else 2
     // Smartphone ou tablette : pas de télécommande, textes adaptés et écran au doigt.
     var touch by remember { mutableStateOf(resumeFrom?.touch ?: detectTouch(context)) }
+    var newVersion by remember { mutableStateOf<com.extv.player.data.Updater.Release?>(null) }
     fun fill(text: String) = adapt(text, touch).replace("{p}", profile.toString())
+        .replace("{v}", com.extv.player.data.Updater.currentVersion).replace("{n}", newVersion?.versionName ?: "")
 
     var say: String
     var sub: String
@@ -513,6 +526,33 @@ fun ZapAssistant(
                 voice.stop()
                 onDismiss()
                 onRetryUpdate?.invoke()
+                return
+            }
+            VERSION -> {
+                resumed = false
+                busyPose = ZapPose.WORK
+                busyText = "Je vérifie votre version…"
+                voice.enqueue(busyText)
+                scope.launch {
+                    val started = System.currentTimeMillis()
+                    val result = runCatching { com.extv.player.data.Updater.check() }
+                    delay((1500 - (System.currentTimeMillis() - started)).coerceAtLeast(0))
+                    newVersion = result.getOrNull()
+                    if (current != "mjErr") history.add(HistoryEntry(current, done))
+                    current = when {
+                        result.isFailure -> "mjErr"
+                        newVersion == null -> "mjOk"
+                        else -> "mjNew"
+                    }
+                    done = false
+                    busyPose = null
+                }
+                return
+            }
+            UPDATE -> {
+                voice.stop()
+                onDismiss()
+                if (onRetryUpdate != null) onRetryUpdate() else newVersion?.let { com.extv.player.data.Updater.requested.value = it }
                 return
             }
             PERM -> {

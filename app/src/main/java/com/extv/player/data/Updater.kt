@@ -39,6 +39,9 @@ object Updater {
     /** Résultat de la dernière vérification automatique (affiché dans les paramètres). */
     val lastAutoCheck = androidx.compose.runtime.mutableStateOf("pas encore faite")
 
+    /** Version trouvée par Zap : la fenêtre de mise à jour (UpdatePrompt) s'ouvre tout de suite. */
+    val requested = androidx.compose.runtime.mutableStateOf<Release?>(null)
+
     /** Dernière version publiée si elle est plus récente que celle installée, sinon null. */
     suspend fun check(): Release? = withContext(Dispatchers.IO) {
         val request = Request.Builder().url(BuildConfig.UPDATE_URL + "version.json?t=${System.currentTimeMillis()}").build()

@@ -59,6 +59,13 @@ fun UpdatePrompt() {
         }
     }
 
+    // Zap a trouvé une nouvelle version : on n'attend pas la prochaine vérification.
+    val requested by Updater.requested
+    LaunchedEffect(requested) {
+        requested?.let { if (release == null) release = it }
+        Updater.requested.value = null
+    }
+
     val r = release ?: return
     val ok = remember { FocusRequester() }
     var installing by remember { mutableStateOf(false) }
