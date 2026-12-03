@@ -120,6 +120,8 @@ private const val VERSION = "@version"
 private const val UPDATE = "@update"
 /** Zap vérifie l'abonnement (statut et date d'expiration), puis va sur « accOk », « exp » ou « ne3 ». */
 private const val ACCOUNT = "@account"
+/** Relance la mise à jour : depuis sa fenêtre, comme RETRY ; sinon Zap vérifie la version (VERSION). */
+private const val RELAUNCH = "@relaunch"
 private const val TOTAL_STEPS = 8
 
 private fun ok(next: String) = listOf(
@@ -297,12 +299,18 @@ private val TREE: Map<String, ZapNode> = mapOf(
         options = listOf(
             ZapOpt("Une fenêtre avec « Installer »", "mjI"),
             ZapOpt("Une demande d'autorisation", "mjA"),
-            ZapOpt("Rien, ça reste sur « Patientez »", "mj2"),
+            ZapOpt("Rien, ça reste sur « Patientez »", "mjP"),
         )),
     "mjI" to ZapNode(ZapPose.POINT, "Choisissez « Installer ».",
         "[Avec les flèches, allez sur **Installer** (souvent en bas à droite), puis appuyez sur OK.|Touchez **Installer**, en bas de la fenêtre.] Surtout pas « Annuler ». EXTV se ferme quelques secondes, puis se rouvre tout seul.",
         step = 3,
         options = listOf(ZapOpt("Relancer l'installation", RETRY, OptKind.ACTION)) + ok("mj2")),
+    // Bloqué sur « Patientez » : Zap relance la mise à jour et prévient du message « application dangereuse »
+    // d'Android (demande de JONATHAN, 03/12/2026).
+    "mjP" to ZapNode(ZapPose.POINT, "Je vais relancer la mise à jour.",
+        "Attention : Android peut dire que l'application est dangereuse. Pas d'inquiétude : [allez sur **Plus d'options** avec les flèches et appuyez sur OK, puis choisissez **Installer quand même**.|touchez **Plus d'options**, puis **Installer quand même**.]",
+        step = 3,
+        options = listOf(ZapOpt("Relancer la mise à jour", RELAUNCH, OptKind.ACTION), ZapOpt("Toujours bloqué", "mj2", OptKind.NO, react = ZapPose.SHRUG))),
     "mjA" to ZapNode(ZapPose.POINT, "Autorisez EXTV à installer sa mise à jour.",
         "[Sur la page qui s'ouvre, allez sur **EXTV** ou **Autoriser cette source**, appuyez sur OK pour l'activer, puis sur Retour.|Sur la page qui s'ouvre, activez **Autoriser cette source**, puis revenez en arrière.] L'installation repart toute seule : choisissez alors **Installer**.",
         step = 3,
@@ -314,7 +322,7 @@ private val TREE: Map<String, ZapNode> = mapOf(
         path = "Version installée : {v}", step = 4,
         options = listOf(ZapOpt("Fermer", CLOSE, OptKind.YES), ZapOpt("J'ai un autre souci", "start"))),
     "mjNew" to ZapNode(ZapPose.POINT, "Une nouvelle version est prête : je lance la mise à jour.",
-        "La fenêtre de mise à jour va s'ouvrir. [Si Android le demande, allez sur **Installer** avec les flèches et appuyez sur OK.|Si Android le demande, touchez **Installer**.] EXTV se ferme quelques secondes, puis se rouvre tout seul.",
+        "La fenêtre de mise à jour va s'ouvrir. [Si Android le demande, allez sur **Installer** avec les flèches et appuyez sur OK.|Si Android le demande, touchez **Installer**.] S'il dit que l'application est dangereuse : [**Plus d'options**, puis **Installer quand même**.|touchez **Plus d'options**, puis **Installer quand même**.]",
         path = "Version installée : {v} › nouvelle version : {n}", step = 4,
         options = listOf(ZapOpt("Lancer la mise à jour", UPDATE, OptKind.ACTION), ZapOpt("Plus tard", CLOSE))),
     "mjErr" to ZapNode(ZapPose.SHRUG, "Je n'arrive pas à vérifier la version.", "Vérifiez qu'Internet fonctionne, puis réessayez.", step = 4,
@@ -586,6 +594,10 @@ fun ZapAssistant(
                     done = false
                     busyPose = null
                 }
+                return
+            }
+            RELAUNCH -> {
+                go(if (fromUpdate) RETRY else VERSION, react)
                 return
             }
             UPDATE -> {
