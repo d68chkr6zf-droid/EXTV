@@ -110,6 +110,10 @@ private const val ACT = "@act"
 private const val CLOSE = "@close"
 private const val ANYDESK = "@anydesk"
 private const val FLIP = "@flip"
+/** Ouvre la page Android « installer des applis inconnues » pour EXTV. */
+private const val PERM = "@perm"
+/** Relance l'installation de la mise à jour (seulement quand Zap est ouvert depuis sa fenêtre). */
+private const val RETRY = "@retry"
 private const val TOTAL_STEPS = 8
 
 private fun ok(next: String) = listOf(
@@ -276,11 +280,24 @@ private val TREE: Map<String, ZapNode> = mapOf(
 
     // Mise à jour
     "mj0" to ZapNode(ZapPose.THINK, "Que se passe-t-il avec la mise à jour ?", step = 1,
-        options = listOf(ZapOpt("Elle ne s'installe pas", "mj1"), ZapOpt("Je veux vérifier ma version", "mj3"))),
-    "mj1" to ZapNode(ZapPose.POINT, "Acceptez l'autorisation d'installer.",
-        "Si Android affiche « Autoriser cette source », choisissez **Autoriser**, puis revenez en arrière.", step = 2, options = ok("mj2")),
+        options = listOf(ZapOpt("Elle reste bloquée", "mj1"), ZapOpt("Je veux vérifier ma version", "mj3"))),
+    // Le bouton « Aide de Zap » de la fenêtre de mise à jour arrive directement ici (demande de JONATHAN).
+    "mj1" to ZapNode(ZapPose.THINK, "Qu'est-ce qu'Android vous affiche ?", step = 2,
+        options = listOf(
+            ZapOpt("Une fenêtre avec « Installer »", "mjI"),
+            ZapOpt("Une demande d'autorisation", "mjA"),
+            ZapOpt("Rien, ça reste sur « Patientez »", "mj2"),
+        )),
+    "mjI" to ZapNode(ZapPose.POINT, "Choisissez « Installer ».",
+        "[Avec les flèches, allez sur **Installer** (souvent en bas à droite), puis appuyez sur OK.|Touchez **Installer**, en bas de la fenêtre.] Surtout pas « Annuler ». EXTV se ferme quelques secondes, puis se rouvre tout seul.",
+        step = 3,
+        options = listOf(ZapOpt("Relancer l'installation", RETRY, OptKind.ACTION)) + ok("mj2")),
+    "mjA" to ZapNode(ZapPose.POINT, "Autorisez EXTV à installer sa mise à jour.",
+        "[Sur la page qui s'ouvre, allez sur **EXTV** ou **Autoriser cette source**, appuyez sur OK pour l'activer, puis sur Retour.|Sur la page qui s'ouvre, activez **Autoriser cette source**, puis revenez en arrière.] L'installation repart toute seule : choisissez alors **Installer**.",
+        step = 3,
+        options = listOf(ZapOpt("Ouvrir la page d'autorisation", PERM, OptKind.ACTION)) + ok("mj2")),
     "mj2" to ZapNode(ZapPose.POINT, "Redémarrez [la box|l'appareil] et rouvrez EXTV.",
-        "La mise à jour reprend toute seule au démarrage.", step = 3, options = ok("tech")),
+        "La mise à jour reprend toute seule au démarrage.", step = 4, options = ok("tech")),
     "mj3" to ZapNode(ZapPose.POINT, "Allez dans Paramètres › Application.",
         "Choisissez **Rechercher une mise à jour**. S'il y en a une, elle s'installe toute seule.",
         path = "Accueil › Paramètres › Application", step = 2, options = ok("tech")),
@@ -391,16 +408,24 @@ object ZapSession {
 /**
  * Assistant de dépannage plein écran, ouvert par le bouton « Assistance ».
  * @param onAnyDesk l'abonné veut l'aide à distance : l'appelant ouvre AnyDesk (ou sa préparation).
+ * @param startAt première question (« mj1 » depuis la fenêtre de mise à jour, sans « Aller essayer »).
+ * @param onRetryUpdate fenêtre de mise à jour : Zap se ferme et relance l'installation.
  */
 @Composable
-fun ZapAssistant(onDismiss: () -> Unit, onAnyDesk: () -> Unit) {
+fun ZapAssistant(
+    onDismiss: () -> Unit,
+    onAnyDesk: () -> Unit,
+    startAt: String = "device",
+    onRetryUpdate: (() -> Unit)? = null,
+) {
     val store = App.instance.store
-    val resumeFrom = remember { ZapSession.take() }
+    val fromUpdate = onRetryUpdate != null
+    val resumeFrom = remember { if (fromUpdate) null else ZapSession.take() }
     val snapshot = remember { (resumeFrom?.snapshot as? PlayerSnapshot) ?: PlayerSnapshot.of(store) }
     var changed by remember { mutableStateOf(resumeFrom?.changed ?: false) }
     var solved by remember { mutableStateOf(false) }
 
-    var current by remember { mutableStateOf(resumeFrom?.current ?: "device") }
+    var current by remember { mutableStateOf(resumeFrom?.current ?: startAt) }
     var done by remember { mutableStateOf(resumeFrom?.done ?: false) }
     var appliedProfile by remember { mutableIntStateOf(resumeFrom?.appliedProfile ?: 2) }
     val history = remember {
@@ -448,10 +473,12 @@ fun ZapAssistant(onDismiss: () -> Unit, onAnyDesk: () -> Unit) {
         options = ok(node.next)
     } else {
         say = fill(node.say); sub = fill(node.sub); path = fill(node.path); pose = node.pose
-        options = node.options.map { ZapOpt(fill(it.text), it.to, it.kind, it.react) }.filter { it.text.isNotBlank() }
+        options = node.options.map { ZapOpt(fill(it.text), it.to, it.kind, it.react) }
+            .filter { it.text.isNotBlank() && (it.to != RETRY || fromUpdate) }
     }
-    // Toute question « Ça marche ? » propose d'abord d'aller essayer.
-    if (current != "device" && options.any { it.kind == OptKind.YES } && options.any { it.kind == OptKind.NO }) {
+    // Toute question « Ça marche ? » propose d'abord d'aller essayer (sauf dans la fenêtre de mise à jour,
+    // qui bloque l'appli : l'abonné essaie avec « Relancer l'installation »).
+    if (current != "device" && !fromUpdate && options.any { it.kind == OptKind.YES } && options.any { it.kind == OptKind.NO }) {
         options = listOf(ZapOpt("Aller essayer", TRY, OptKind.TRY)) + options
     }
     if (resumed) {
@@ -482,6 +509,20 @@ fun ZapAssistant(onDismiss: () -> Unit, onAnyDesk: () -> Unit) {
         when (target) {
             CLOSE -> { close(); return }
             ANYDESK -> { restoreIfNeeded(); onAnyDesk(); return }
+            RETRY -> {
+                voice.stop()
+                onDismiss()
+                onRetryUpdate?.invoke()
+                return
+            }
+            PERM -> {
+                runCatching { com.extv.player.data.Updater.openInstallPermission(context) }
+                // Au retour, l'installation repart : Zap explique déjà le bouton « Installer ».
+                history.add(HistoryEntry(current, done))
+                current = "mjI"
+                done = false
+                return
+            }
             FLIP -> {
                 touch = !touch
                 go("start", react)

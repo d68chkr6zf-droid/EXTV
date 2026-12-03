@@ -64,6 +64,11 @@ fun UpdatePrompt() {
     var installing by remember { mutableStateOf(false) }
     val failed by Updater.installFailed
 
+    // Abonnés bloqués sur cette fenêtre (photo de JONATHAN, 03/12/2026) : Zap les guide directement sur la
+    // mise à jour (autorisation, bouton « Installer » d'Android).
+    var showZap by remember { mutableStateOf(false) }
+    var askAnyDesk by remember { mutableStateOf(false) }
+
     fun update() {
         if (progress != null || (installing && failed == null)) return
         installing = false
@@ -99,6 +104,13 @@ fun UpdatePrompt() {
         if (progress == null && !installing && Updater.canInstall(context) && message?.startsWith("Autorisez") == true) update()
     }
 
+    fun retry() {
+        if (progress != null) return
+        installing = false
+        Updater.installFailed.value = null
+        update()
+    }
+
     AlertDialog(
         onDismissRequest = {},
         properties = androidx.compose.ui.window.DialogProperties(dismissOnBackPress = false, dismissOnClickOutside = false),
@@ -128,11 +140,36 @@ fun UpdatePrompt() {
                 message?.let { Text(it, color = C.Accent, modifier = Modifier.padding(top = 12.dp)) }
             }
         },
+        dismissButton = {
+            TextButton(onClick = { showZap = true }) {
+                Text("Aide de Zap", color = C.TextDim, fontWeight = FontWeight.Bold)
+            }
+        },
         confirmButton = {
-            TextButton(onClick = { update() }, modifier = Modifier.focusRequester(ok)) {
+            TextButton(onClick = { if (failed != null) retry() else update() }, modifier = Modifier.focusRequester(ok)) {
                 val waiting = progress != null || (installing && failed == null)
                 Text(if (waiting) "Patientez…" else "Réessayer", color = C.Accent, fontWeight = FontWeight.Bold)
             }
         },
     )
+    if (showZap) {
+        ZapAssistant(
+            onDismiss = { showZap = false },
+            onAnyDesk = {
+                showZap = false
+                if (!openAssistance(context)) askAnyDesk = true
+            },
+            startAt = "mj1",
+            onRetryUpdate = { retry() },
+        )
+    }
+    if (askAnyDesk) {
+        AssistanceSetupDialog(
+            onDismiss = { askAnyDesk = false },
+            onReady = {
+                askAnyDesk = false
+                com.extv.player.data.RemoteSupport.launch(context)
+            },
+        )
+    }
 }
