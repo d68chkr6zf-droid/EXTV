@@ -474,6 +474,7 @@ private fun TopBar(
     onExit: () -> Unit,
     onSupport: () -> Unit,
 ) {
+    Column(Modifier.fillMaxWidth()) {
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         ExtvLogo(if (compact) 26.sp else 32.sp)
         if (!compact) {
@@ -523,8 +524,17 @@ private fun TopBar(
             Spacer(Modifier.width(gap))
             RoundIconButton(Icons.Default.ExitToApp, "Quitter", btn, onExit)
         }
-        Spacer(Modifier.width(gap))
-        SupportButton(compact, btn, onSupport)
+        if (!compact) {
+            Spacer(Modifier.width(gap))
+            SupportButton(btn, onSupport)
+        }
+    }
+    // Smartphone en portrait : pas la place dans la barre, « Assistant Zap » a sa propre ligne, écrit en entier.
+    if (compact) {
+        Row(Modifier.fillMaxWidth().padding(top = 10.dp), horizontalArrangement = Arrangement.End) {
+            SupportButton(btn, onSupport)
+        }
+    }
     }
 }
 
@@ -533,7 +543,7 @@ private fun TopBar(
  * dorée qui fait sans arrêt le tour du bouton pour signaler sa présence (option 3 choisie par JONATHAN).
  */
 @Composable
-private fun SupportButton(compact: Boolean, size: androidx.compose.ui.unit.Dp, onClick: () -> Unit) {
+private fun SupportButton(size: androidx.compose.ui.unit.Dp, onClick: () -> Unit) {
     val spin = androidx.compose.animation.core.rememberInfiniteTransition(label = "zapSpark")
     val angle by spin.animateFloat(
         0f, 360f,
@@ -567,13 +577,12 @@ private fun SupportButton(compact: Boolean, size: androidx.compose.ui.unit.Dp, o
             },
         )
         Row(
-            Modifier.align(Alignment.Center).padding(start = if (compact) 4.dp else 5.dp, end = if (compact) 4.dp else 16.dp),
+            Modifier.align(Alignment.Center).padding(start = 5.dp, end = 16.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             ZapHead(Modifier.size(size * 0.78f))
-            if (!compact) {
-                Text("Assistant Zap", color = if (focused) C.Text else C.TextDim, modifier = Modifier.padding(start = 8.dp), maxLines = 1)
-            }
+            // Toujours écrit en toutes lettres, même sur smartphone (demande de JONATHAN).
+            Text("Assistant Zap", color = if (focused) C.Text else C.TextDim, modifier = Modifier.padding(start = 8.dp), maxLines = 1)
         }
     }
 }
