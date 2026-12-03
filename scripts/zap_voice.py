@@ -27,7 +27,8 @@ SAY = [
     (r"\bEXTV\b", "E X T V"), (r"\b0000\b", "zéro zéro zéro zéro"), (r"\b4K\b", "4 K"),
     (r"\bVOSTFR\b", "V O S T F R"), (r"\bVF\b", "V F"), (r"OpenSL ES", "Open S L E S"),
     (r"AudioTrack", "Audio Track"), (r"Wi-Fi", "wifi"), (r"\bOK\b", "O K"), (r"AnyDesk", "Ani Desk"),
-    (r"YouTube", "You Tube"), (r"«\s*i\s*»", "i"), (r"›", ","), (r"…", "."),
+    (r"YouTube", "You Tube"), (r"\bAAC\b", "A A C"), (r"\bAC3\b", "A C 3"), (r"\bPCM\b", "P C M"),
+    (r"\b4G\b", "4 G"), (r"\b5G\b", "5 G"), (r"«\s*i\s*»", "i"), (r"›", ","), (r"…", "."),
 ]
 
 
@@ -51,8 +52,13 @@ def phrases() -> list[str]:
             continue
         if " " not in s and not s[:1].isupper():
             continue  # identifiants internes (ch0, start, success…)
-        for p in ("1", "2"):
-            keep.add(spoken(s.replace("{p}", p)))
+        for touch in (False, True):
+            # « [version TV|version tactile] » : même règle que adapt() dans ZapAssistant.kt.
+            t = re.sub(r"\[([^|\]]*)\|([^\]]*)\]", lambda m: m.group(2 if touch else 1), s)
+            for p in ("1", "2"):
+                v = spoken(t.replace("{p}", p))
+                if v:
+                    keep.add(v)
     return sorted(keep)
 
 
