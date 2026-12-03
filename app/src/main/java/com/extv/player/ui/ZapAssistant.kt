@@ -29,6 +29,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.Icon
@@ -75,7 +76,7 @@ import kotlinx.coroutines.launch
  */
 private enum class ZapFix { PROFILE, VLC, AUDIO_OPENSLES, HW_OFF, RELOAD }
 
-private enum class OptKind { NORMAL, YES, NO, ACTION }
+private enum class OptKind { NORMAL, YES, NO, ACTION, TRY }
 
 private class ZapOpt(val text: String, val to: String, val kind: OptKind = OptKind.NORMAL, val react: ZapPose? = null)
 
@@ -354,6 +355,29 @@ private fun applyFix(fix: ZapFix, s: LocalStore, profile: Int) {
 
 private class HistoryEntry(val id: String, val done: Boolean)
 
+private const val TRY = "@try"
+private const val TRY_SAY = "À tout de suite ! Essayez, puis revenez à l'accueil : je reviendrai tout seul pour savoir si ça marche."
+private const val RESUME_SAY = "Vous revoilà ! Alors, ça marche ?"
+
+/**
+ * « Aller essayer » (demande de JONATHAN) : Zap se range le temps que l'abonné essaie la solution, et
+ * garde la question en mémoire. Au retour sur l'accueil (ou au prochain appui sur Assistance), il revient
+ * sur la même question. Les réglages changés ne sont pas remis entre-temps. Oublié au bout de 2 heures.
+ */
+object ZapSession {
+    internal class Saved(
+        val current: String, val done: Boolean, val appliedProfile: Int, val history: List<Pair<String, Boolean>>,
+        val snapshot: Any, val changed: Boolean, val at: Long = System.currentTimeMillis(),
+    )
+
+    @Volatile internal var saved: Saved? = null
+
+    /** Un essai est en cours : l'accueil rouvre Zap tout seul. */
+    fun pending(): Boolean = saved?.let { System.currentTimeMillis() - it.at < 2 * 3600_000L } ?: false
+
+    internal fun take(): Saved? = saved.also { saved = null }?.takeIf { System.currentTimeMillis() - it.at < 2 * 3600_000L }
+}
+
 /**
  * Assistant de dépannage plein écran, ouvert par le bouton « Assistance ».
  * @param onAnyDesk l'abonné veut l'aide à distance : l'appelant ouvre AnyDesk (ou sa préparation).
@@ -361,14 +385,18 @@ private class HistoryEntry(val id: String, val done: Boolean)
 @Composable
 fun ZapAssistant(onDismiss: () -> Unit, onAnyDesk: () -> Unit) {
     val store = App.instance.store
-    val snapshot = remember { PlayerSnapshot.of(store) }
-    var changed by remember { mutableStateOf(false) }
+    val resumeFrom = remember { ZapSession.take() }
+    val snapshot = remember { (resumeFrom?.snapshot as? PlayerSnapshot) ?: PlayerSnapshot.of(store) }
+    var changed by remember { mutableStateOf(resumeFrom?.changed ?: false) }
     var solved by remember { mutableStateOf(false) }
 
-    var current by remember { mutableStateOf("start") }
-    var done by remember { mutableStateOf(false) }
-    var appliedProfile by remember { mutableIntStateOf(2) }
-    val history = remember { mutableStateListOf<HistoryEntry>() }
+    var current by remember { mutableStateOf(resumeFrom?.current ?: "start") }
+    var done by remember { mutableStateOf(resumeFrom?.done ?: false) }
+    var appliedProfile by remember { mutableIntStateOf(resumeFrom?.appliedProfile ?: 2) }
+    val history = remember {
+        mutableStateListOf<HistoryEntry>().apply { resumeFrom?.history?.forEach { add(HistoryEntry(it.first, it.second)) } }
+    }
+    var resumed by remember { mutableStateOf(resumeFrom != null) }
     var busyPose by remember { mutableStateOf<ZapPose?>(null) }
     var busyText by remember { mutableStateOf("") }
     var cheer by remember { mutableStateOf(false) }
@@ -400,10 +428,10 @@ fun ZapAssistant(onDismiss: () -> Unit, onAnyDesk: () -> Unit) {
     }
     fun fill(text: String) = adapt(text, touch).replace("{p}", profile.toString())
 
-    val say: String
-    val sub: String
+    var say: String
+    var sub: String
     val path: String
-    val options: List<ZapOpt>
+    var options: List<ZapOpt>
     var pose: ZapPose
     if (node.fix != null && !done) {
         say = fill(node.say); sub = fill(node.sub); path = fill(node.path); pose = node.pose
@@ -414,6 +442,17 @@ fun ZapAssistant(onDismiss: () -> Unit, onAnyDesk: () -> Unit) {
     } else {
         say = fill(node.say); sub = fill(node.sub); path = fill(node.path); pose = node.pose
         options = node.options.map { ZapOpt(fill(it.text), it.to, it.kind, it.react) }.filter { it.text.isNotBlank() }
+    }
+    // Toute question « Ça marche ? » propose d'abord d'aller essayer.
+    if (options.any { it.kind == OptKind.YES } && options.any { it.kind == OptKind.NO }) {
+        options = listOf(ZapOpt("Aller essayer", TRY, OptKind.TRY)) + options
+    }
+    if (resumed) {
+        // Retour après l'essai : rappel de la solution, puis la question.
+        sub = say
+        say = RESUME_SAY
+        pose = ZapPose.WAVE
+        options = options.filter { it.kind != OptKind.TRY }
     }
     busyPose?.let { pose = it }
     val busy = busyPose != null
@@ -436,7 +475,21 @@ fun ZapAssistant(onDismiss: () -> Unit, onAnyDesk: () -> Unit) {
         when (target) {
             CLOSE -> { close(); return }
             ANYDESK -> { restoreIfNeeded(); onAnyDesk(); return }
+            TRY -> {
+                busyPose = ZapPose.WAVE
+                busyText = TRY_SAY
+                voice.enqueue(TRY_SAY)
+                ZapSession.saved = ZapSession.Saved(
+                    current, done, appliedProfile, history.map { it.id to it.done }, snapshot, changed,
+                )
+                scope.launch {
+                    delay(3500)
+                    onDismiss()
+                }
+                return
+            }
         }
+        resumed = false
         busyPose = react ?: ZapPose.THINK
         busyText = ""
         scope.launch {
@@ -479,6 +532,7 @@ fun ZapAssistant(onDismiss: () -> Unit, onAnyDesk: () -> Unit) {
 
     fun back() {
         if (busy) return
+        if (resumed) { resumed = false; return }
         if (history.isEmpty()) { close(); return }
         val h = history.removeAt(history.lastIndex)
         current = h.id
@@ -634,6 +688,7 @@ private fun OptionButton(o: ZapOpt, modifier: Modifier, focusRequester: FocusReq
         OptKind.YES -> Icons.Default.Check to Color(0xFF6FCF8E)
         OptKind.NO -> Icons.Default.Close to Color(0xFFF0A35B)
         OptKind.ACTION -> Icons.Default.Star to C.Accent
+        OptKind.TRY -> Icons.Default.PlayArrow to Color(0xFF7FB2FF)
         OptKind.NORMAL -> when (o.to) {
             "start" -> Icons.Default.Refresh to Color(0x24FFFFFF)
             CLOSE -> Icons.Default.Close to Color(0x24FFFFFF)
