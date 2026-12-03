@@ -10,7 +10,6 @@ on:
       - app/src/main/java/com/extv/player/ui/ZapAssistant.kt
       - scripts/zap_voice.py
       - .github/workflows/zap-voice.yml
-      - scripts/zap_say_test.py
 
 permissions:
   contents: write
@@ -26,10 +25,8 @@ jobs:
       - run: sudo apt-get update -q && sudo apt-get install -y -q ffmpeg
       - run: pip install piper-tts==1.3.0
       - run: python scripts/zap_voice.py
-      - run: '[ ! -f scripts/zap_say_test.py ] || python scripts/zap_say_test.py'
       - run: |
           git config user.name "github-actions"
           git config user.email "github-actions@users.noreply.github.com"
           git add -A app/src/main/assets/zap scripts/zap_voice_manifest.json
-          [ ! -d zap-samples ] || git add -A zap-samples
           git diff --cached --quiet || { git commit -m "Voix de Zap : phrases mises à jour"; git push; }
