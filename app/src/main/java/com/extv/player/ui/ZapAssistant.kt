@@ -131,7 +131,7 @@ private val TREE: Map<String, ZapNode> = mapOf(
         options = listOf(
             ZapOpt("Une chaîne ne démarre pas", "ch0"),
             ZapOpt("L'image se fige, ça coupe", "cu0"),
-            ZapOpt("Pas de son", "so1"),
+            ZapOpt("Pas de son", "so0"),
             ZapOpt("Pas de son sur les films et séries", "sv1"),
             ZapOpt("Le son mais pas d'image", "im0"),
             ZapOpt("Un film ou une série ne se lance pas", "vo1"),
@@ -191,6 +191,10 @@ private val TREE: Map<String, ZapNode> = mapOf(
         doneSay = "C'est fait. Regardez quelques minutes : c'est mieux ?", next = "tech"),
 
     // Pas de son
+    // Zap parle avec le même volume que les vidéos : s'il est entendu, le son de l'appareil marche (idée de JONATHAN).
+    "so0" to ZapNode(ZapPose.WOW, "Est-ce que vous m'entendez parler ?",
+        "Je parle avec le même son que les chaînes et les films.", step = 1,
+        options = listOf(ZapOpt("Oui, je vous entends", "so2"), ZapOpt("Non, je ne vous entends pas", "so1"))),
     "so1" to ZapNode(ZapPose.POINT, "D'abord, vérifions le volume.",
         "[Le son n'est pas coupé sur la **télé** ? Ni sur la **box** ? Sur les deux télécommandes, appuyez d'abord sur **Muet**, puis sur **Volume +** : le son revient et le volume s'affiche à l'écran.|Montez le volume avec les boutons sur le côté de l'appareil, et vérifiez qu'il n'est pas en mode silencieux. Un casque ou une enceinte Bluetooth branchés peuvent aussi prendre le son.]",
         step = 1, options = ok("so2")),
