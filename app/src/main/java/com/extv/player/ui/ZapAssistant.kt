@@ -118,6 +118,8 @@ private const val RETRY = "@retry"
 private const val VERSION = "@version"
 /** Lance la mise à jour trouvée par Zap (la fenêtre de mise à jour s'ouvre). */
 private const val UPDATE = "@update"
+/** Zap vérifie l'abonnement (statut et date d'expiration), puis va sur « accOk », « exp » ou « ne3 ». */
+private const val ACCOUNT = "@account"
 private const val TOTAL_STEPS = 8
 
 private fun ok(next: String) = listOf(
@@ -258,9 +260,12 @@ private val TREE: Map<String, ZapNode> = mapOf(
 
     // Erreur, rien ne charge
     "ne1" to ZapNode(ZapPose.THINK, "Internet marche-t-il sur [la box|votre appareil] ?", "Par exemple, est-ce que YouTube fonctionne ?", step = 3,
-        options = listOf(ZapOpt("Oui, YouTube marche", "ne3"), ZapOpt("Non, rien ne marche", "ne2"))),
+        options = listOf(ZapOpt("Oui, YouTube marche", ACCOUNT), ZapOpt("Non, rien ne marche", "ne2"))),
     "ne2" to ZapNode(ZapPose.POINT, "Le souci vient de la connexion Internet.",
         "Débranchez la **box Internet** 30 secondes, puis rebranchez. Attendez 3 minutes et rouvrez EXTV.", step = 4, options = ok("tech")),
+    // Zap vérifie lui-même l'abonnement (demande de JONATHAN, 03/12/2026) ; « ne3 » ne sert que s'il n'y arrive pas.
+    "accOk" to ZapNode(ZapPose.JOY, "Votre abonnement est bon !", "Il est bien actif : ce n'est pas lui le souci. Continuons.",
+        path = "Valable jusqu'au {d}", step = 4, options = listOf(ZapOpt("Continuer", "ne4", OptKind.YES))),
     "ne3" to ZapNode(ZapPose.THINK, "Regardons votre abonnement.",
         "Dans **Paramètres › Compte** : le statut est « Active » et la date d'expiration n'est pas passée ?",
         path = "Accueil › Paramètres › Compte", step = 4,
@@ -473,8 +478,10 @@ fun ZapAssistant(
     // Smartphone ou tablette : pas de télécommande, textes adaptés et écran au doigt.
     var touch by remember { mutableStateOf(resumeFrom?.touch ?: detectTouch(context)) }
     var newVersion by remember { mutableStateOf<com.extv.player.data.Updater.Release?>(null) }
+    var accountEnd by remember { mutableStateOf<Long?>(null) }
     fun fill(text: String) = adapt(text, touch).replace("{p}", profile.toString())
         .replace("{v}", com.extv.player.data.Updater.currentVersion).replace("{n}", newVersion?.versionName ?: "")
+        .replace("{d}", accountEnd?.let { formatLongDate(it) } ?: "")
 
     var say: String
     var sub: String
@@ -482,13 +489,13 @@ fun ZapAssistant(
     var options: List<ZapOpt>
     var pose: ZapPose
     if (node.fix != null && !done) {
-        say = fill(node.say); sub = fill(node.sub); path = fill(node.path); pose = node.pose
+        say = fill(node.say); sub = fill(node.sub); path = if ("{d}" in node.path && accountEnd == null) "" else fill(node.path); pose = node.pose
         options = listOf(ZapOpt(fill(node.fixLabel), ACT, OptKind.ACTION), ZapOpt("Passer cette étape", node.next))
     } else if (node.fix != null) {
         say = fill(node.doneSay); sub = ""; path = ""; pose = if (cheer) ZapPose.JOY else ZapPose.OPEN
         options = ok(node.next)
     } else {
-        say = fill(node.say); sub = fill(node.sub); path = fill(node.path); pose = node.pose
+        say = fill(node.say); sub = fill(node.sub); path = if ("{d}" in node.path && accountEnd == null) "" else fill(node.path); pose = node.pose
         options = node.options.map { ZapOpt(fill(it.text), it.to, it.kind, it.react) }
             .filter { it.text.isNotBlank() && (it.to != RETRY || fromUpdate) }
     }
@@ -547,6 +554,33 @@ fun ZapAssistant(
                         newVersion == null -> "mjOk"
                         else -> "mjNew"
                     }
+                    done = false
+                    busyPose = null
+                }
+                return
+            }
+            ACCOUNT -> {
+                resumed = false
+                busyPose = ZapPose.WORK
+                busyText = "Je vérifie votre abonnement…"
+                voice.enqueue(busyText)
+                scope.launch {
+                    val started = System.currentTimeMillis()
+                    val info = runCatching { App.instance.repository()?.accountInfo() }.getOrNull()
+                    delay((1500 - (System.currentTimeMillis() - started)).coerceAtLeast(0))
+                    accountEnd = info?.expDate
+                    val expired = info != null && (
+                        !info.authenticated ||
+                            (info.status != null && !info.status.equals("Active", ignoreCase = true)) ||
+                            (info.expDate != null && info.expDate < System.currentTimeMillis())
+                        )
+                    history.add(HistoryEntry(current, done))
+                    current = when {
+                        info == null -> "ne3"
+                        expired -> "exp"
+                        else -> "accOk"
+                    }
+                    if (current == "exp") restoreIfNeeded()
                     done = false
                     busyPose = null
                 }

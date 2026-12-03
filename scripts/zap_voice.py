@@ -129,7 +129,7 @@ def phrases() -> list[str]:
     keep = set()
     for s in lits:
         s = s.replace('\\"', '"')
-        if "$" in s or "{v}" in s or "{n}" in s or not re.search(r"[A-Za-zÀ-ÿ]", s):
+        if "$" in s or "{v}" in s or "{n}" in s or "{d}" in s or not re.search(r"[A-Za-zÀ-ÿ]", s):
             continue
         if " " not in s and not s[:1].isupper():
             continue  # identifiants internes (ch0, start, success…)
