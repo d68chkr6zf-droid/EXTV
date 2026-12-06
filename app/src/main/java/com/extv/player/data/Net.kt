@@ -66,8 +66,28 @@ object SafeDns : Dns {
         .includeIPv6(false)
         .build()
 
+    /**
+     * Serveurs à joindre par le DNS de la TV, comme les autres applis : quand le DNS chiffré mène à une
+     * autre adresse du serveur (autre machine, autre région) qui refuse l'accès (HTTP 401/403).
+     */
+    private val systemOnly = ConcurrentHashMap.newKeySet<String>()
+
+    /** Passe [hostname] sur le DNS de la TV ; renvoie false s'il y était déjà. */
+    fun useSystemDnsFor(hostname: String): Boolean {
+        if (!systemOnly.add(hostname)) return false
+        cache.remove(hostname)
+        blockedBySystem.remove(hostname)
+        return true
+    }
+
+    /** Annule [useSystemDnsFor] (le DNS de la TV n'a pas fait mieux). */
+    fun useEncryptedDnsFor(hostname: String) {
+        systemOnly.remove(hostname)
+    }
+
     override fun lookup(hostname: String): List<InetAddress> {
         if (isIpLiteral(hostname) || hostname == "localhost") return Dns.SYSTEM.lookup(hostname)
+        if (hostname in systemOnly) return Dns.SYSTEM.lookup(hostname)
         val now = System.currentTimeMillis()
         cache[hostname]?.let { if (now - it.at < CACHE_MS) return it.addresses }
 

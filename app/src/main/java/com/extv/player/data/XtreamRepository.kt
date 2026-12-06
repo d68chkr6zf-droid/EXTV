@@ -37,6 +37,7 @@ class XtreamRepository(
     private var liveCache: List<LiveChannel>? = null
     private var movieCache: List<Movie>? = null
     private var seriesCache: List<Series>? = null
+    @Volatile private var fallbackTried = false
 
     // --- Appels réseau -----------------------------------------------------------------------
 
@@ -50,7 +51,7 @@ class XtreamRepository(
             }
             .build()
         Net.withRetry(appContext()) {
-            val body = http.newCall(Request.Builder().url(url).build()).execute().use { r ->
+            val body = execute(url).use { r ->
                 if (!r.isSuccessful) throw HttpStatusException(r.code)
                 r.body?.string().orEmpty().trim()
             }
@@ -72,7 +73,7 @@ class XtreamRepository(
             .addQueryParameter("password", pass)
             .addQueryParameter("action", action)
             .build()
-        Net.withRetry(appContext()) { http.newCall(Request.Builder().url(url).build()).execute().use { r ->
+        Net.withRetry(appContext()) { execute(url).use { r ->
             if (!r.isSuccessful) throw HttpStatusException(r.code)
             val body = r.body ?: return@use emptyList()
             if (looksLikeHtml(body.source())) throw ServerPageException()
@@ -105,6 +106,38 @@ class XtreamRepository(
             }
             out
         } }
+    }
+
+    /**
+     * Envoie la requête ; si le serveur refuse l'accès (HTTP 401/403), essaie comme le font les autres
+     * applis : d'autres User-Agent (certains serveurs refusent l'agent « navigateur » sur certaines
+     * connexions ou certains comptes), puis le DNS de la TV au lieu du DNS chiffré (autre adresse du
+     * serveur). La combinaison qui passe est gardée pour la suite (listes et lecteurs).
+     */
+    private fun execute(url: okhttp3.HttpUrl): okhttp3.Response {
+        val first = http.newCall(Request.Builder().url(url).build()).execute()
+        if ((first.code != 401 && first.code != 403) || fallbackTried) return first
+        first.close()
+        // Une seule série d'essais par compte et par lancement, et peu de requêtes : un serveur peut
+        // bannir une adresse après trop de connexions refusées.
+        fallbackTried = true
+        val current = store.userAgent
+        fun attempt(ua: String): okhttp3.Response? {
+            val r = http.newCall(Request.Builder().url(url).header("User-Agent", ua).build()).execute()
+            if (r.code == 401 || r.code == 403) { r.close(); return null }
+            if (ua != current) store.userAgent = ua
+            return r
+        }
+        for (ua in LocalStore.FALLBACK_USER_AGENTS.filter { it != current }) attempt(ua)?.let { return it }
+        if (SafeDns.useSystemDnsFor(url.host)) {
+            val viaSystem = runCatching {
+                attempt(current) ?: LocalStore.FALLBACK_USER_AGENTS.firstOrNull { it != current }?.let { attempt(it) }
+            }.getOrNull()
+            if (viaSystem != null) return viaSystem
+            // Le DNS de la TV ne fait pas mieux (ou est bloqué par la box) : retour au DNS chiffré.
+            SafeDns.useEncryptedDnsFor(url.host)
+        }
+        throw HttpStatusException(first.code)
     }
 
     private fun appContext(): android.content.Context? = runCatching { com.extv.player.App.instance }.getOrNull()

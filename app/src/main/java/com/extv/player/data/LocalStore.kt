@@ -239,6 +239,16 @@ class LocalStore(private val prefs: SharedPreferences) {
             "Mozilla/5.0 (Linux; Android 12; Android TV) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36",
             "okhttp/4.12.0",
         )
+        /**
+         * Essayés seulement si le serveur refuse l'accès avec l'agent choisi : l'agent Android standard
+         * de la TV (celui qu'envoient la plupart des applis IPTV), puis celui de VLC.
+         */
+        val FALLBACK_USER_AGENTS: List<String> by lazy {
+            val dalvik = (System.getProperty("http.agent") ?: "")
+                .filter { it in ' '..'~' } // en-tête HTTP : caractères ASCII uniquement
+                .ifBlank { "Dalvik/2.1.0 (Linux; U; Android ${android.os.Build.VERSION.RELEASE})" }
+            listOf(dalvik, USER_AGENTS[0])
+        }
         /** Agent « Linux » (Android TV) par défaut. */
         val DEFAULT_USER_AGENT = USER_AGENTS[1]
         val CACHING_VALUES = listOf(1000, 2000, 3000, 5000, 8000, 10000, 12000, 16000, 20000, 30000)

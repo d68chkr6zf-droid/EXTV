@@ -26,7 +26,10 @@ class App : Application(), coil.ImageLoaderFactory {
             // DNS chiffré : passe les blocages DNS des box (« Unable to resolve host »).
             .dns(com.extv.player.data.SafeDns)
             .addInterceptor { chain ->
-                chain.proceed(chain.request().newBuilder().header("User-Agent", store.userAgent).build())
+                // Un User-Agent déjà posé par la requête (essai d'un autre agent après un refus) est gardé.
+                val req = chain.request()
+                if (req.header("User-Agent") != null) chain.proceed(req)
+                else chain.proceed(req.newBuilder().header("User-Agent", store.userAgent).build())
             }
             .build()
     }
