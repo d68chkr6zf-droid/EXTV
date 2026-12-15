@@ -172,9 +172,14 @@ object TvCast {
     // --- Envoi -------------------------------------------------------------------------------
 
     /** Envoie [media] à [target]. Renvoie null si la TV a accepté, sinon un message en français. */
-    suspend fun play(context: Context, target: Target, media: Media): String? = when (target.kind) {
-        Kind.CAST -> castPlay(context.applicationContext, target.castRoute ?: return "TV introuvable", media)
-        Kind.DLNA -> withContext(Dispatchers.IO) { dlnaPlay(target.dlnaControlUrl ?: return@withContext "TV introuvable", media) }
+    suspend fun play(context: Context, target: Target, media: Media): String? {
+        return when (target.kind) {
+            Kind.CAST -> castPlay(context.applicationContext, target.castRoute ?: return "TV introuvable", media)
+            Kind.DLNA -> {
+                val control = target.dlnaControlUrl ?: return "TV introuvable"
+                withContext(Dispatchers.IO) { dlnaPlay(control, media) }
+            }
+        }
     }
 
     /** Le récepteur Cast standard ne lit pas le MPEG-TS brut : en direct, on lui donne la version HLS du flux. */
