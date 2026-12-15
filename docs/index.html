@@ -1,0 +1,342 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>EXTV – test iPhone</title>
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="EXTV">
+<meta name="theme-color" content="#5a0d16">
+<meta name="referrer" content="no-referrer">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="manifest" href="manifest.webmanifest">
+<style>
+  :root { --gold:#e2b354; --red:#7a1222; --bg:#0b0507; --card:#1a0b0f; --txt:#f3e9e4; --dim:#a8948f; --ok:#5fcf7a; --ko:#ff6b6b; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:radial-gradient(circle at top,#3a0a13,var(--bg) 60%); color:var(--txt);
+         font:16px/1.4 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif; min-height:100vh;
+         padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom); }
+  header { display:flex; align-items:center; gap:12px; padding:16px; }
+  header img { width:44px; height:44px; border-radius:10px; }
+  header h1 { margin:0; font-size:22px; color:var(--gold); letter-spacing:1px; }
+  header small { color:var(--dim); display:block; font-size:13px; }
+  main { padding:0 16px 32px; max-width:720px; margin:0 auto; }
+  .card { background:var(--card); border:1px solid #3a1820; border-radius:14px; padding:16px; margin-bottom:14px; }
+  h2 { margin:0 0 10px; font-size:17px; color:var(--gold); }
+  label { display:block; font-size:13px; color:var(--dim); margin:10px 0 4px; }
+  input, select { width:100%; padding:12px; border-radius:10px; border:1px solid #4a2028; background:#0f0608; color:var(--txt); font-size:16px; }
+  button { margin-top:14px; width:100%; padding:13px; border:0; border-radius:10px; background:linear-gradient(#9b1a2e,var(--red));
+           color:#fff; font-size:16px; font-weight:600; }
+  button.sec { background:#2a141a; color:var(--gold); border:1px solid #4a2028; }
+  button:disabled { opacity:.5; }
+  .row { display:flex; gap:8px; } .row > * { flex:1; }
+  .check { display:flex; align-items:center; gap:8px; margin-top:10px; color:var(--dim); font-size:14px; }
+  .check input { width:auto; }
+  .step { display:flex; gap:10px; padding:6px 0; border-bottom:1px solid #2a1218; font-size:14px; }
+  .step:last-child { border-bottom:0; }
+  .step b { min-width:22px; }
+  .ok { color:var(--ok); } .ko { color:var(--ko); } .wait { color:var(--gold); }
+  #channels { max-height:50vh; overflow:auto; margin-top:10px; }
+  .ch { display:flex; align-items:center; gap:10px; padding:10px; border-radius:10px; cursor:pointer; }
+  .ch:active, .ch.sel { background:#3a1420; }
+  .ch img { width:44px; height:30px; object-fit:contain; background:#000; border-radius:4px; }
+  video { width:100%; background:#000; border-radius:10px; margin-top:10px; aspect-ratio:16/9; }
+  pre { white-space:pre-wrap; word-break:break-all; font-size:12px; color:var(--dim); background:#0f0608; padding:10px; border-radius:10px; max-height:40vh; overflow:auto; }
+  .hidden { display:none; }
+  p.note { font-size:13px; color:var(--dim); margin:8px 0 0; }
+</style>
+</head>
+<body>
+<header>
+  <img src="apple-touch-icon.png" alt="">
+  <div><h1>EXTV</h1><small>Page de test iPhone (Safari) – v0.1</small></div>
+</header>
+<main>
+
+  <section class="card" id="loginCard">
+    <h2>1. Connexion</h2>
+    <label for="server">Serveur</label>
+    <input id="server" type="url" autocomplete="off" autocapitalize="off" spellcheck="false" value="https://718e.dataxtm.com">
+    <label for="user">Nom d'utilisateur</label>
+    <input id="user" autocomplete="username" autocapitalize="off" spellcheck="false">
+    <label for="pass">Mot de passe</label>
+    <input id="pass" type="password" autocomplete="current-password">
+    <label class="check"><input id="remember" type="checkbox"> Se souvenir sur cet iPhone</label>
+    <button id="btnLogin">Se connecter et tester</button>
+    <p class="note">Les identifiants restent sur l'iPhone : la page parle directement au serveur, rien ne passe par GitHub.</p>
+  </section>
+
+  <section class="card">
+    <h2>2. Résultats des tests</h2>
+    <div id="steps"><div class="step"><b>…</b><span>Pas encore lancé.</span></div></div>
+  </section>
+
+  <section class="card hidden" id="liveCard">
+    <h2>3. TV en direct</h2>
+    <label for="cat">Catégorie</label>
+    <select id="cat"></select>
+    <div class="row">
+      <div><label for="fmt">Format</label>
+        <select id="fmt"><option value="m3u8">HLS (.m3u8)</option><option value="ts">MPEG-TS (.ts)</option></select></div>
+    </div>
+    <div id="channels"></div>
+    <video id="video" controls playsinline webkit-playsinline preload="none"></video>
+    <p class="note" id="nowPlaying"></p>
+  </section>
+
+  <section class="card">
+    <h2>Journal technique</h2>
+    <pre id="log"></pre>
+    <div class="row">
+      <button class="sec" id="btnCopy">Copier le journal</button>
+      <button class="sec" id="btnForget">Oublier mes identifiants</button>
+    </div>
+    <p class="note">Le journal masque le mot de passe. Copiez-le et collez-le à Claude pour l'analyse.</p>
+  </section>
+
+</main>
+<script>
+(() => {
+  const $ = id => document.getElementById(id);
+  const logLines = [];
+  let creds = null;
+  let hls = null;
+
+  function mask(s) {
+    if (!s) return s;
+    let out = String(s);
+    if (creds) {
+      if (creds.pass) out = out.split(encodeURIComponent(creds.pass)).join('***').split(creds.pass).join('***');
+      if (creds.user) out = out.split(encodeURIComponent(creds.user)).join('<id>').split(creds.user).join('<id>');
+    }
+    return out;
+  }
+  function log(msg) {
+    const line = new Date().toLocaleTimeString('fr-FR') + '  ' + mask(msg);
+    logLines.push(line);
+    $('log').textContent = logLines.join('\n');
+    $('log').scrollTop = 1e9;
+  }
+  function resetSteps() { $('steps').innerHTML = ''; }
+  function step(text, state) {
+    const div = document.createElement('div');
+    div.className = 'step';
+    const b = document.createElement('b');
+    const span = document.createElement('span');
+    div.append(b, span);
+    $('steps').append(div);
+    const set = (t, s) => {
+      b.textContent = s === 'ok' ? '✅' : s === 'ko' ? '❌' : s === 'warn' ? '⚠️' : '⏳';
+      b.className = s === 'ok' ? 'ok' : s === 'ko' ? 'ko' : 'wait';
+      span.textContent = t;
+    };
+    set(text, state);
+    return set;
+  }
+
+  log('Navigateur : ' + navigator.userAgent);
+  log('Mode écran d\'accueil : ' + (window.navigator.standalone === true || matchMedia('(display-mode: standalone)').matches ? 'oui' : 'non'));
+  log('HLS natif (Safari) : ' + ($('video').canPlayType('application/vnd.apple.mpegurl') || 'non'));
+
+  // Identifiants mémorisés (uniquement dans ce navigateur)
+  try {
+    const saved = JSON.parse(localStorage.getItem('extv.creds') || 'null');
+    if (saved) { $('server').value = saved.server; $('user').value = saved.user; $('pass').value = saved.pass; $('remember').checked = true; }
+  } catch (e) {}
+
+  function base() { return creds.server.replace(/\/+$/, ''); }
+  function apiUrl(action, extra) {
+    const u = new URL(base() + '/player_api.php');
+    u.searchParams.set('username', creds.user);
+    u.searchParams.set('password', creds.pass);
+    if (action) u.searchParams.set('action', action);
+    if (extra) for (const k in extra) u.searchParams.set(k, extra[k]);
+    return u.toString();
+  }
+
+  async function getJson(url, label) {
+    const t0 = performance.now();
+    let res;
+    try {
+      res = await fetch(url, { cache: 'no-store', referrerPolicy: 'no-referrer' });
+    } catch (e) {
+      log(label + ' : échec réseau (' + e.message + '). Sur Safari, c\'est presque toujours un blocage CORS ou un certificat https refusé.');
+      throw new Error('blocked');
+    }
+    const text = await res.text();
+    log(label + ' : HTTP ' + res.status + ', ' + text.length + ' octets, ' + Math.round(performance.now() - t0) + ' ms, URL finale ' + res.url);
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    try { return JSON.parse(text); }
+    catch (e) { log('  réponse non JSON : ' + text.slice(0, 200)); throw new Error('notjson'); }
+  }
+
+  $('btnLogin').onclick = async () => {
+    creds = { server: $('server').value.trim(), user: $('user').value.trim(), pass: $('pass').value };
+    if (!creds.server || !creds.user || !creds.pass) { alert('Remplissez les trois champs.'); return; }
+    if (!/^https?:\/\//.test(creds.server)) creds.server = 'https://' + creds.server;
+    if ($('remember').checked) localStorage.setItem('extv.creds', JSON.stringify(creds));
+    else localStorage.removeItem('extv.creds');
+
+    $('btnLogin').disabled = true;
+    resetSteps();
+    $('liveCard').classList.add('hidden');
+    log('— Nouveau test, serveur ' + creds.server);
+
+    if (location.protocol === 'https:' && creds.server.startsWith('http:')) {
+      step('Le serveur est en http alors que la page est en https : Safari bloquera tout. Mettez https://', 'ko');
+    }
+
+    // Test 1 : l'API répond-elle à une page d'un autre site (CORS) ?
+    const s1 = step('Lecture de l\'API du serveur depuis Safari…');
+    let info;
+    try {
+      info = await getJson(apiUrl(), 'player_api');
+    } catch (e) {
+      s1(e.message === 'blocked'
+        ? 'Safari n\'a pas le droit de lire l\'API depuis cette page (CORS). Il faudra un petit relais.'
+        : 'Le serveur a répondu mais pas comme prévu (' + e.message + ').', 'ko');
+      $('btnLogin').disabled = false;
+      return;
+    }
+    const ui = info.user_info || {};
+    if (String(ui.auth) !== '1') {
+      s1('API lisible ✔ mais identifiants refusés par le serveur.', 'warn');
+      $('btnLogin').disabled = false;
+      return;
+    }
+    const exp = ui.exp_date ? new Date(ui.exp_date * 1000).toLocaleDateString('fr-FR') : '—';
+    s1('API lisible depuis Safari. Abonnement ' + (ui.status || '?') + ', expire le ' + exp + ', ' + (ui.active_cons ?? '?') + '/' + (ui.max_connections ?? '?') + ' connexion(s).', 'ok');
+    const si = info.server_info || {};
+    log('  server_info : url=' + si.url + ' port=' + si.port + ' https_port=' + si.https_port + ' protocole=' + si.server_protocol);
+    log('  formats autorisés : ' + JSON.stringify(ui.allowed_output_formats || []));
+
+    // Test 2 : catégories et chaînes
+    const s2 = step('Chargement des catégories TV…');
+    try {
+      const cats = await getJson(apiUrl('get_live_categories'), 'get_live_categories');
+      $('cat').innerHTML = '';
+      for (const c of cats) {
+        const o = document.createElement('option');
+        o.value = c.category_id; o.textContent = c.category_name;
+        $('cat').append(o);
+      }
+      s2(cats.length + ' catégories TV chargées.', 'ok');
+      $('liveCard').classList.remove('hidden');
+      const tnt = cats.find(c => /TNT/i.test(c.category_name)) || cats[0];
+      if (tnt) { $('cat').value = tnt.category_id; await loadChannels(); }
+    } catch (e) {
+      s2('Impossible de charger les catégories (' + e.message + ').', 'ko');
+    }
+    $('btnLogin').disabled = false;
+  };
+
+  $('cat').onchange = loadChannels;
+  async function loadChannels() {
+    $('channels').textContent = 'Chargement…';
+    try {
+      const list = await getJson(apiUrl('get_live_streams', { category_id: $('cat').value }), 'get_live_streams');
+      $('channels').innerHTML = '';
+      for (const ch of list) {
+        const row = document.createElement('div');
+        row.className = 'ch';
+        const img = document.createElement('img');
+        img.loading = 'lazy'; img.alt = ''; img.referrerPolicy = 'no-referrer';
+        if (ch.stream_icon) img.src = ch.stream_icon.replace(/^http:/, 'https:');
+        img.onerror = () => { img.style.visibility = 'hidden'; };
+        const name = document.createElement('span');
+        name.textContent = ch.name;
+        row.append(img, name);
+        row.onclick = () => { document.querySelectorAll('.ch.sel').forEach(x => x.classList.remove('sel')); row.classList.add('sel'); play(ch); };
+        $('channels').append(row);
+      }
+      if (!list.length) $('channels').textContent = 'Aucune chaîne dans cette catégorie.';
+    } catch (e) {
+      $('channels').textContent = 'Erreur : ' + e.message;
+    }
+  }
+
+  let playStep = null;
+  async function play(ch) {
+    const ext = $('fmt').value;
+    const url = base() + '/live/' + encodeURIComponent(creds.user) + '/' + encodeURIComponent(creds.pass) + '/' + ch.stream_id + '.' + ext;
+    $('nowPlaying').textContent = 'Chaîne : ' + ch.name;
+    log('— Lecture ' + ch.name + ' (' + ext + ') : ' + url);
+    playStep = step('Lecture de « ' + ch.name + ' » en ' + ext.toUpperCase() + '…');
+
+    // Diagnostic : où mène l'adresse du flux (redirection en http = bloqué par Safari)
+    if (ext === 'm3u8') {
+      try {
+        const r = await fetch(url, { cache: 'no-store', referrerPolicy: 'no-referrer' });
+        const body = await r.text();
+        log('  playlist : HTTP ' + r.status + ', URL finale ' + r.url);
+        log('  début : ' + body.slice(0, 160).replace(/\n/g, ' | '));
+        if (r.url.startsWith('http:')) log('  ⚠️ le flux est redirigé vers une adresse http : Safari risque de refuser la vidéo.');
+      } catch (e) {
+        log('  playlist non lisible par script (' + e.message + ') : normal si pas de CORS sur les flux, le lecteur Safari peut quand même lire.');
+      }
+    }
+
+    const v = $('video');
+    if (hls) { hls.destroy(); hls = null; }
+    v.pause();
+    const t0 = performance.now();
+    const onPlaying = () => {
+      playStep && playStep('« ' + ch.name + ' » : image en ' + ((performance.now() - t0) / 1000).toFixed(1) + ' s (' + ext.toUpperCase() + ').', 'ok');
+      log('  lecture démarrée, ' + v.videoWidth + 'x' + v.videoHeight);
+      playStep = null;
+    };
+    v.onplaying = onPlaying;
+    v.onerror = () => {
+      const err = v.error;
+      log('  erreur vidéo code ' + (err && err.code) + ' ' + (err && err.message || ''));
+      playStep && playStep('« ' + ch.name + ' » ne démarre pas en ' + ext.toUpperCase() + (ext === 'ts' ? ' (normal : Safari ne lit pas le .ts brut, utilisez HLS).' : '. Essayez une autre chaîne.'), 'ko');
+      playStep = null;
+    };
+
+    if (v.canPlayType('application/vnd.apple.mpegurl')) {
+      v.src = url;
+    } else if (ext === 'm3u8') {
+      // Navigateur sans HLS natif (ordinateur) : hls.js
+      await loadHlsJs();
+      if (window.Hls && Hls.isSupported()) {
+        hls = new Hls();
+        hls.on(Hls.Events.ERROR, (e, d) => { log('  hls.js : ' + d.type + ' / ' + d.details + (d.fatal ? ' (fatal)' : ''));
+          if (d.fatal && playStep) { playStep('« ' + ch.name + ' » ne démarre pas (hls.js : ' + d.details + ').', 'ko'); playStep = null; } });
+        hls.loadSource(url);
+        hls.attachMedia(v);
+      } else { v.src = url; }
+    } else {
+      v.src = url;
+    }
+    try { await v.play(); } catch (e) { log('  play() : ' + e.message); }
+    setTimeout(() => {
+      if (playStep) { playStep('« ' + ch.name + ' » : toujours pas d\'image après 15 s.', 'warn'); log('  15 s sans image, readyState=' + v.readyState + ' networkState=' + v.networkState); playStep = null; }
+    }, 15000);
+  }
+
+  function loadHlsJs() {
+    if (window.Hls) return Promise.resolve();
+    return new Promise(res => {
+      const s = document.createElement('script');
+      s.src = 'https://cdn.jsdelivr.net/npm/hls.js@1/dist/hls.min.js';
+      s.onload = res; s.onerror = () => { log('  hls.js introuvable'); res(); };
+      document.head.append(s);
+    });
+  }
+
+  $('btnCopy').onclick = async () => {
+    try { await navigator.clipboard.writeText(logLines.join('\n')); $('btnCopy').textContent = 'Copié ✔'; }
+    catch (e) { alert('Copie impossible, faites un appui long sur le journal.'); }
+    setTimeout(() => { $('btnCopy').textContent = 'Copier le journal'; }, 2000);
+  };
+  $('btnForget').onclick = () => {
+    localStorage.removeItem('extv.creds');
+    $('user').value = ''; $('pass').value = ''; $('remember').checked = false;
+    log('Identifiants effacés de cet iPhone.');
+  };
+})();
+</script>
+</body>
+</html>
