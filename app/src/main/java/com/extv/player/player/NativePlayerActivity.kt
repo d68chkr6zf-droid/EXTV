@@ -157,30 +157,30 @@ class NativePlayerActivity : ComponentActivity() {
         add(Control("info", "i", 52) { openOptions() })
     }
 
-    // « Envoyer sur la TV » (téléphone / tablette seulement) : la lecture continue sur la box EXTV du Wi-Fi.
-    private val touchDevice by lazy { com.extv.player.data.SendToTv.isTouchDevice(this) }
+    // « Envoyer sur la TV » (téléphone / tablette seulement) : Chromecast / Google TV ou TV DLNA du Wi-Fi, sans EXTV sur la TV.
+    private val touchDevice by lazy { com.extv.player.data.TvCast.isTouchDevice(this) }
     private var sendToTvVisible by mutableStateOf(false)
-    private var sendItems: List<PlayItem> = emptyList()
-    private var sendIndex = 0
-    private var sendPositionMs = 0L
+    private var sendMedia: com.extv.player.data.TvCast.Media? = null
 
     private fun openSendToTv() {
         handler.removeCallbacks(hideOverlay)
-        // Instantané pris ici : l'envoi se fait hors du fil principal, où le lecteur ne peut pas être lu.
-        sendItems = items.toList()
-        sendIndex = index
-        sendPositionMs = if (live) 0L else (if (items.getOrNull(index)?.replayUrlAt != null) timeMs else (player?.currentPosition ?: timeMs)).coerceAtLeast(0L)
+        val item = items.getOrNull(index) ?: return
+        val pos = if (live) 0L else (if (items.getOrNull(index)?.replayUrlAt != null) timeMs else (player?.currentPosition ?: timeMs)).coerceAtLeast(0L)
+        // Replay : adresse de l'émission à la minute en cours (la TV ne peut pas recalculer l'adresse).
+        val url = item.replayUrlAt?.takeIf { pos >= 60_000 }?.invoke(pos / 60_000 * 60_000) ?: item.url
+        sendMedia = com.extv.player.data.TvCast.Media(url, item.title, live, if (item.replayUrlAt != null) 0L else pos)
         sendToTvVisible = true
     }
 
     @Composable
     private fun SendToTvOverlay() {
+        val media = sendMedia ?: return
         com.extv.player.ui.SendToTvDialog(
+            media = media,
             onDismiss = {
                 sendToTvVisible = false
                 showOverlay()
             },
-            send = { host, port -> com.extv.player.data.SendToTv.send(host, port, sendItems, sendIndex, live, sendPositionMs) },
             onSent = { name ->
                 sendToTvVisible = false
                 android.widget.Toast.makeText(this, "Lecture envoyée sur $name", android.widget.Toast.LENGTH_LONG).show()

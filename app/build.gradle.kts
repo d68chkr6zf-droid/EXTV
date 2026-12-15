@@ -96,6 +96,9 @@ dependencies {
     implementation("androidx.media3:media3-datasource-okhttp:1.4.1")
     // Bandes-annonces : script injecté dans le lecteur YouTube intégré (forcer le H.264).
     implementation("androidx.webkit:webkit:1.12.1")
+    // « Envoyer sur la TV » : Chromecast / Google TV (récepteur standard de Google). Le DLNA est fait à la main.
+    implementation("com.google.android.gms:play-services-cast-framework:22.0.0")
+    implementation("androidx.mediarouter:mediarouter:1.7.0")
 
     testImplementation("junit:junit:4.13.2")
 }

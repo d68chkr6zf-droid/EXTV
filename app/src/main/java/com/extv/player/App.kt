@@ -55,8 +55,6 @@ class App : Application(), coil.ImageLoaderFactory {
         parental = Parental(store)
         // Top 10 Netflix chargé en arrière-plan dès le lancement (prêt à l'ouverture de Films / Séries).
         com.extv.player.data.NetflixTop10.prefetch()
-        // Box / TV : reçoit la lecture envoyée par EXTV sur un téléphone du même Wi-Fi.
-        com.extv.player.data.SendToTv.startReceiver(this)
         // Compte les allumages de l'écran (TV sortie de veille) : l'alerte de fin d'abonnement se réaffiche.
         androidx.core.content.ContextCompat.registerReceiver(
             this,
