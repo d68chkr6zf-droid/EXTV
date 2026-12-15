@@ -72,9 +72,10 @@ import kotlinx.coroutines.launch
 
 /**
  * Réglages que Zap change lui-même (« Le faire pour moi ») : il connaît le code des réglages du lecteur
- * mais ne l'affiche jamais. S'il n'y a pas de « Ça marche ! » à la fin, tout est remis comme avant.
+ * mais ne l'affiche jamais. Si Zap n'arrive pas à dépanner, il remet le profil 1 (demande de JONATHAN, 15/12/2026) ;
+ * si l'abonné quitte en cours de route, tout est remis comme avant.
  */
-private enum class ZapFix { PROFILE, VLC, AUDIO_OPENSLES, HW_OFF, RELOAD }
+private enum class ZapFix { PROFILE, PROFILE1, VLC, AUDIO_OPENSLES, HW_OFF, RELOAD }
 
 private enum class OptKind { NORMAL, YES, NO, ACTION, TRY }
 
@@ -91,8 +92,10 @@ private class ZapNode(
     val fixLabel: String = "",
     val doneSay: String = "",
     val next: String = "",
-    /** Fin sans solution : les réglages changés par Zap sont remis comme avant. */
+    /** Les réglages changés par Zap sont remis comme avant (abonnement terminé : les réglages n'y sont pour rien). */
     val restore: Boolean = false,
+    /** Zap n'a pas réussi à dépanner : il remet le profil 1, les réglages d'origine (demande de JONATHAN, 15/12/2026). */
+    val profile1: Boolean = false,
     /** Étape réservée aux box TV : sautée sur smartphone et tablette. */
     val tvOnly: Boolean = false,
 )
@@ -149,6 +152,7 @@ private val TREE: Map<String, ZapNode> = mapOf(
             ZapOpt("[La télécommande répond mal|]", "te1"),
             ZapOpt("Code parental oublié", "pc1"),
             ZapOpt("Mise à jour", "mj0"),
+            ZapOpt("Remettre le profil 1", "p1"),
             ZapOpt("Autre problème", "tech"),
         ),
     ),
@@ -166,8 +170,8 @@ private val TREE: Map<String, ZapNode> = mapOf(
         fix = ZapFix.VLC, fixLabel = "Changer de lecteur pour moi",
         doneSay = "C'est fait, j'ai changé de lecteur. Relancez la chaîne : ça marche ?", next = "ch4"),
     "ch4" to ZapNode(ZapPose.SAD, "La chaîne est peut-être en panne chez le fournisseur.",
-        "Ça arrive, et en général ça revient tout seul. Réessayez dans 30 minutes. Je remets vos réglages comme avant.", step = 5,
-        restore = true,
+        "Ça arrive, et en général ça revient tout seul. Réessayez dans 30 minutes. Je remets vos réglages sur le profil 1.", step = 5,
+        profile1 = true,
         options = listOf(ZapOpt("D'accord, je réessaie plus tard", "later", OptKind.YES), ZapOpt("C'est urgent, je veux de l'aide", "tech", OptKind.NO))),
 
     // Le même abonnement sur un autre appareil
@@ -320,13 +324,19 @@ private val TREE: Map<String, ZapNode> = mapOf(
     "mjErr" to ZapNode(ZapPose.SHRUG, "Je n'arrive pas à vérifier la version.", "Vérifiez qu'Internet fonctionne, puis réessayez.", step = 4,
         options = listOf(ZapOpt("Réessayer", VERSION), ZapOpt("Toujours pas", "ne1", OptKind.NO, react = ZapPose.SHRUG))),
 
+    // Profil 1 à la demande (demande de JONATHAN, 15/12/2026) : il reste en place, même si l'abonné quitte.
+    "p1" to ZapNode(ZapPose.POINT, "Je vais remettre vos réglages sur le profil 1.",
+        "Ce sont les réglages d'origine de l'appli, ceux qui marchent sur la plupart des [box|appareils].", step = 1,
+        fix = ZapFix.PROFILE1, fixLabel = "Remettre le profil 1 pour moi",
+        doneSay = "C'est fait, vous êtes sur le profil 1. Ça marche ?", next = "start"),
+
     // Redémarrage
     "rb1" to ZapNode(ZapPose.POINT, "[Redémarrons la box TV.|Redémarrons votre appareil.]",
         "[Débranchez la prise de la box **30 secondes**, rebranchez, puis rouvrez EXTV.|Éteignez complètement votre téléphone ou tablette, rallumez-le, puis rouvrez EXTV.]", step = 6, options = ok("tech")),
 
     // Fins
     "tech" to ZapNode(ZapPose.PHONE, "Je n'ai pas trouvé, mais votre technicien va vous aider.",
-        "Appelez-le. Il pourra voir votre écran à distance pour régler le problème.", step = 7, restore = true,
+        "Appelez-le. Il pourra voir votre écran à distance pour régler le problème. J'ai remis vos réglages sur le profil 1.", step = 7, profile1 = true,
         options = listOf(
             ZapOpt("Préparer l'aide à distance", ANYDESK, OptKind.ACTION),
             ZapOpt("Recommencer", "start"),
@@ -334,7 +344,7 @@ private val TREE: Map<String, ZapNode> = mapOf(
         )),
     "success" to ZapNode(ZapPose.JOY, "Super ! C'est réparé.", "Bon visionnage ! Je reste là si vous avez besoin.", step = 8,
         options = listOf(ZapOpt("Fermer", CLOSE, OptKind.YES), ZapOpt("J'ai un autre souci", "start"))),
-    "later" to ZapNode(ZapPose.OPEN, "D'accord, à tout à l'heure !", "Vos réglages sont remis comme avant.", step = 8, restore = true,
+    "later" to ZapNode(ZapPose.OPEN, "D'accord, à tout à l'heure !", "Vos réglages sont remis sur le profil 1.", step = 8, profile1 = true,
         options = listOf(ZapOpt("Fermer", CLOSE, OptKind.YES), ZapOpt("Recommencer", "start"))),
 )
 
@@ -378,17 +388,28 @@ private fun applyProfile(s: LocalStore, profile: Int) {
     if (s.liveFormat != formatBefore) App.instance.resetRepository()
 }
 
+/**
+ * Profil 1 complet = tous les réglages du lecteur que Zap touche, remis aux défauts de l'appli
+ * (lecteur Natif, 50/60 Hz désactivé, HLS, sortie audio par défaut, décodage matériel activé).
+ */
+private fun applyFullProfile1(s: LocalStore) {
+    applyProfile(s, 1)
+    s.audioOutput = "android_audiotrack"
+    s.hwDecoding = true
+}
+
 /** Étape déjà sans objet (ex. le lecteur est déjà sur VLC) : Zap passe à la suivante. */
 private fun alreadyDone(fix: ZapFix, s: LocalStore) = when (fix) {
     ZapFix.VLC -> s.playerEngine == "vlc"
     ZapFix.AUDIO_OPENSLES -> s.audioOutput == "opensles"
     ZapFix.HW_OFF -> !s.hwDecoding
-    ZapFix.PROFILE, ZapFix.RELOAD -> false
+    ZapFix.PROFILE, ZapFix.PROFILE1, ZapFix.RELOAD -> false
 }
 
 private fun applyFix(fix: ZapFix, s: LocalStore, profile: Int) {
     when (fix) {
         ZapFix.PROFILE -> applyProfile(s, profile)
+        ZapFix.PROFILE1 -> applyFullProfile1(s)
         ZapFix.VLC -> s.playerEngine = "vlc"
         ZapFix.AUDIO_OPENSLES -> s.audioOutput = "opensles"
         ZapFix.HW_OFF -> s.hwDecoding = false
@@ -441,7 +462,7 @@ fun ZapAssistant(
     val store = App.instance.store
     val fromUpdate = onRetryUpdate != null
     val resumeFrom = remember { if (fromUpdate) null else ZapSession.take() }
-    val snapshot = remember { (resumeFrom?.snapshot as? PlayerSnapshot) ?: PlayerSnapshot.of(store) }
+    var snapshot by remember { mutableStateOf((resumeFrom?.snapshot as? PlayerSnapshot) ?: PlayerSnapshot.of(store)) }
     var changed by remember { mutableStateOf(resumeFrom?.changed ?: false) }
     var solved by remember { mutableStateOf(false) }
 
@@ -468,6 +489,19 @@ fun ZapAssistant(
             snapshot.applyTo(store)
             changed = false
         }
+    }
+
+    /** Profil 1 remis : il devient le nouveau « comme avant », Zap ne le défait plus en quittant. */
+    fun keepProfile1() {
+        snapshot = PlayerSnapshot.of(store)
+        changed = false
+    }
+
+    /** Zap n'a pas réussi à dépanner : profil 1 (sauf si l'abonné a dit « Ça marche ! »). */
+    fun fallBackToProfile1() {
+        if (solved) return
+        applyFullProfile1(store)
+        keepProfile1()
     }
 
     fun close() {
@@ -635,6 +669,7 @@ fun ZapAssistant(
             }
             if (to == "success") solved = true
             if (TREE[to]?.restore == true) restoreIfNeeded()
+            if (TREE[to]?.profile1 == true) fallBackToProfile1()
             current = to
             done = false
             cheer = false
@@ -652,7 +687,7 @@ fun ZapAssistant(
             delay(1500)
             appliedProfile = profile
             applyFix(f, store, profile)
-            if (f != ZapFix.RELOAD) changed = true
+            if (f == ZapFix.PROFILE1) keepProfile1() else if (f != ZapFix.RELOAD) changed = true
             history.add(HistoryEntry(current, false))
             done = true
             cheer = true
