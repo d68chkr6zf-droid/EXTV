@@ -153,7 +153,41 @@ class NativePlayerActivity : ComponentActivity() {
         add(Control("play", if (isPlaying) "⏸" else "▶", 72) { togglePause() })
         if (!live) add(Control("fwd", "⏩", 52) { seekBy(10_000) })
         if (items.size > 1) add(Control("next", "⏭", 52) { zap(1) })
+        if (touchDevice) add(Control("tv", "📺", 52) { openSendToTv() })
         add(Control("info", "i", 52) { openOptions() })
+    }
+
+    // « Envoyer sur la TV » (téléphone / tablette seulement) : la lecture continue sur la box EXTV du Wi-Fi.
+    private val touchDevice by lazy { com.extv.player.data.SendToTv.isTouchDevice(this) }
+    private var sendToTvVisible by mutableStateOf(false)
+    private var sendItems: List<PlayItem> = emptyList()
+    private var sendIndex = 0
+    private var sendPositionMs = 0L
+
+    private fun openSendToTv() {
+        handler.removeCallbacks(hideOverlay)
+        // Instantané pris ici : l'envoi se fait hors du fil principal, où le lecteur ne peut pas être lu.
+        sendItems = items.toList()
+        sendIndex = index
+        sendPositionMs = if (live) 0L else (if (items.getOrNull(index)?.replayUrlAt != null) timeMs else (player?.currentPosition ?: timeMs)).coerceAtLeast(0L)
+        sendToTvVisible = true
+    }
+
+    @Composable
+    private fun SendToTvOverlay() {
+        com.extv.player.ui.SendToTvDialog(
+            onDismiss = {
+                sendToTvVisible = false
+                showOverlay()
+            },
+            send = { host, port -> com.extv.player.data.SendToTv.send(host, port, sendItems, sendIndex, live, sendPositionMs) },
+            onSent = { name ->
+                sendToTvVisible = false
+                android.widget.Toast.makeText(this, "Lecture envoyée sur $name", android.widget.Toast.LENGTH_LONG).show()
+                // Une seule connexion par abonnement : le téléphone libère le flux pour la TV.
+                finish()
+            },
+        )
     }
 
     /** Fermeture des options : la barre de commandes disparaît aussi, sans attendre. */
@@ -1084,6 +1118,7 @@ class NativePlayerActivity : ComponentActivity() {
                 )
             }
             if (menuVisible) OptionsMenu(Modifier.align(Alignment.CenterEnd))
+            if (sendToTvVisible) SendToTvOverlay()
         }
     }
 

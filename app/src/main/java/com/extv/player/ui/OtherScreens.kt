@@ -414,6 +414,20 @@ fun SettingsScreen(onLockedCategories: () -> Unit, onSwitchProfile: () -> Unit) 
             }
             supportInfo?.let { Text(it, color = C.Accent, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) }
 
+            if (!com.extv.player.data.SendToTv.isTouchDevice(context)) {
+                // Le téléphone trouve la box tout seul ; l'adresse sert si le Wi-Fi bloque cette recherche.
+                Section("Envoyer sur la TV")
+                InfoRow(
+                    "Adresse de cette TV (à taper sur le téléphone si besoin)",
+                    remember { com.extv.player.data.SendToTv.localAddress() } ?: "Pas de réseau",
+                )
+                Text(
+                    "Sur le téléphone : lancez une chaîne ou un film dans EXTV, touchez l'écran puis le bouton 📺. EXTV doit être ouvert ici.",
+                    color = C.TextDim,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                )
+            }
+
             Section("Application")
             InfoRow("Version installée", Updater.currentVersion)
             InfoRow("Vérification automatique", Updater.lastAutoCheck.value)
