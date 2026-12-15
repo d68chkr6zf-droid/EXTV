@@ -153,7 +153,41 @@ class NativePlayerActivity : ComponentActivity() {
         add(Control("play", if (isPlaying) "⏸" else "▶", 72) { togglePause() })
         if (!live) add(Control("fwd", "⏩", 52) { seekBy(10_000) })
         if (items.size > 1) add(Control("next", "⏭", 52) { zap(1) })
+        if (touchDevice) add(Control("tv", "📺", 52) { openSendToTv() })
         add(Control("info", "i", 52) { openOptions() })
+    }
+
+    // « Envoyer sur la TV » (téléphone / tablette seulement) : Chromecast / Google TV ou TV DLNA du Wi-Fi, sans EXTV sur la TV.
+    private val touchDevice by lazy { com.extv.player.data.TvCast.isTouchDevice(this) }
+    private var sendToTvVisible by mutableStateOf(false)
+    private var sendMedia: com.extv.player.data.TvCast.Media? = null
+
+    private fun openSendToTv() {
+        handler.removeCallbacks(hideOverlay)
+        val item = items.getOrNull(index) ?: return
+        val pos = if (live) 0L else (if (items.getOrNull(index)?.replayUrlAt != null) timeMs else (player?.currentPosition ?: timeMs)).coerceAtLeast(0L)
+        // Replay : adresse de l'émission à la minute en cours (la TV ne peut pas recalculer l'adresse).
+        val url = item.replayUrlAt?.takeIf { pos >= 60_000 }?.invoke(pos / 60_000 * 60_000) ?: item.url
+        sendMedia = com.extv.player.data.TvCast.Media(url, item.title, live, if (item.replayUrlAt != null) 0L else pos)
+        sendToTvVisible = true
+    }
+
+    @Composable
+    private fun SendToTvOverlay() {
+        val media = sendMedia ?: return
+        com.extv.player.ui.SendToTvDialog(
+            media = media,
+            onDismiss = {
+                sendToTvVisible = false
+                showOverlay()
+            },
+            onSent = { name ->
+                sendToTvVisible = false
+                android.widget.Toast.makeText(this, "Lecture envoyée sur $name", android.widget.Toast.LENGTH_LONG).show()
+                // Une seule connexion par abonnement : le téléphone libère le flux pour la TV.
+                finish()
+            },
+        )
     }
 
     /** Fermeture des options : la barre de commandes disparaît aussi, sans attendre. */
@@ -1084,6 +1118,7 @@ class NativePlayerActivity : ComponentActivity() {
                 )
             }
             if (menuVisible) OptionsMenu(Modifier.align(Alignment.CenterEnd))
+            if (sendToTvVisible) SendToTvOverlay()
         }
     }
 
