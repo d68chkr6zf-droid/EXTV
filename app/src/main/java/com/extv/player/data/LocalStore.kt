@@ -170,7 +170,7 @@ class LocalStore(private val prefs: SharedPreferences) {
         get() = prefs.getInt("overscan", 0)
         set(value) = prefs.edit().putInt("overscan", value).apply()
 
-    /** Moteur de lecture plein écran : "native" (lecteur Android, ExoPlayer, par défaut) ou "vlc". */
+    /** Moteur de lecture plein écran : "native" (lecteur Android, ExoPlayer, par défaut), "vlc" ou "mpv". */
     /** VLC : désentrelacement (yadif 2x) pour les chaînes en 1080i, sport surtout. */
     var deinterlace: Boolean
         get() = prefs.getBoolean("deinterlace", true)

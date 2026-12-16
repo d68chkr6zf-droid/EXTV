@@ -87,7 +87,7 @@ import kotlinx.coroutines.launch
  * mais ne l'affiche jamais. Si Zap n'arrive pas à dépanner, il remet le profil 1 (demande de JONATHAN, 15/12/2026) ;
  * si l'abonné quitte en cours de route, tout est remis comme avant.
  */
-private enum class ZapFix { PROFILE, PROFILE1, VLC, AUDIO_OPENSLES, HW_OFF, RELOAD }
+private enum class ZapFix { PROFILE, PROFILE1, VLC, MPV, AUDIO_OPENSLES, HW_OFF, RELOAD }
 
 private enum class OptKind { NORMAL, YES, NO, ACTION, TRY }
 
@@ -186,7 +186,12 @@ private val TREE: Map<String, ZapNode> = mapOf(
     "ch2" to ZapNode(ZapPose.POINT, "Je vais changer de lecteur vidéo.",
         "C'est l'autre lecteur de l'appli. Il lit certaines chaînes que le lecteur normal refuse.", step = 4,
         fix = ZapFix.VLC, fixLabel = "Changer de lecteur pour moi",
-        doneSay = "C'est fait, j'ai changé de lecteur. Relancez la chaîne : ça marche ?", next = "ch4"),
+        doneSay = "C'est fait, j'ai changé de lecteur. Relancez la chaîne : ça marche ?", next = "ch3"),
+    // Troisième lecteur (mpv), quand les deux premiers n'y arrivent pas (demande de JONATHAN, 16/12/2026).
+    "ch3" to ZapNode(ZapPose.POINT, "Il me reste un troisième lecteur vidéo.",
+        "C'est un troisième lecteur, très solide avec les flux difficiles.", step = 5,
+        fix = ZapFix.MPV, fixLabel = "Changer de lecteur pour moi",
+        doneSay = "C'est fait, j'ai pris le troisième lecteur. Relancez la chaîne : ça marche ?", next = "ch4"),
     "ch4" to ZapNode(ZapPose.SAD, "La chaîne est peut-être en panne chez le fournisseur.",
         "Ça arrive, et en général ça revient tout seul. Réessayez dans 30 minutes. Je remets vos réglages sur le profil 1.", step = 5,
         profile1 = true,
@@ -220,6 +225,10 @@ private val TREE: Map<String, ZapNode> = mapOf(
         doneSay = "C'est fait, vous êtes sur le profil {p}. Regardez quelques minutes : c'est mieux ?", next = "cu5"),
     "cu5" to ZapNode(ZapPose.POINT, "Je vais essayer l'autre lecteur vidéo.", "Il réagit différemment aux coupures.", step = 7,
         fix = ZapFix.VLC, fixLabel = "Changer de lecteur pour moi",
+        doneSay = "C'est fait. Regardez quelques minutes : c'est mieux ?", next = "cu7"),
+    "cu7" to ZapNode(ZapPose.POINT, "Il me reste un troisième lecteur vidéo.",
+        "C'est un troisième lecteur, très solide avec les flux difficiles.", step = 7,
+        fix = ZapFix.MPV, fixLabel = "Changer de lecteur pour moi",
         doneSay = "C'est fait. Regardez quelques minutes : c'est mieux ?", next = "tech"),
 
     // Pas de son
@@ -240,7 +249,11 @@ private val TREE: Map<String, ZapNode> = mapOf(
         "Pendant la lecture, [appuyez sur **OK**|touchez l'écran], allez sur le **« i » doré**, puis choisissez une autre piste audio.",
         path = "[Lecture › OK › i › Audio|Lecture › touchez l'écran › i › Audio]", step = 3, options = ok("so4")),
     "so4" to ZapNode(ZapPose.POINT, "Je vais changer de lecteur vidéo.", step = 4,
-        fix = ZapFix.VLC, fixLabel = "Changer de lecteur pour moi", doneSay = "C'est fait. Relancez : vous avez le son ?", next = "so5"),
+        fix = ZapFix.VLC, fixLabel = "Changer de lecteur pour moi", doneSay = "C'est fait. Relancez : vous avez le son ?", next = "so6"),
+    "so6" to ZapNode(ZapPose.POINT, "Il me reste un troisième lecteur vidéo.",
+        "C'est un troisième lecteur, très solide avec les flux difficiles.", step = 4,
+        fix = ZapFix.MPV, fixLabel = "Changer de lecteur pour moi",
+        doneSay = "C'est fait. Relancez : vous avez le son ?", next = "so5"),
     "so5" to ZapNode(ZapPose.POINT, "Je change le réglage du son du lecteur.",
         "J'utilise une autre sortie du son. Ça règle le son sur [certaines box|certains appareils].", step = 5,
         fix = ZapFix.AUDIO_OPENSLES, fixLabel = "Changer la sortie audio pour moi",
@@ -252,7 +265,11 @@ private val TREE: Map<String, ZapNode> = mapOf(
         path = "[Film › OK › i › Audio|Film › touchez l'écran › i › Audio]", step = 1, options = ok("sv2")),
     "sv2" to ZapNode(ZapPose.POINT, "Je vais changer de lecteur vidéo.",
         "Les films ont souvent un son **Dolby** que [certaines box|certains appareils] ne savent pas lire. L'autre lecteur sait le lire lui-même.", step = 2,
-        fix = ZapFix.VLC, fixLabel = "Changer de lecteur pour moi", doneSay = "C'est fait. Relancez le film : vous avez le son ?", next = "sv3"),
+        fix = ZapFix.VLC, fixLabel = "Changer de lecteur pour moi", doneSay = "C'est fait. Relancez le film : vous avez le son ?", next = "sv5"),
+    "sv5" to ZapNode(ZapPose.POINT, "Il me reste un troisième lecteur vidéo.",
+        "Il sait lire lui-même presque tous les sons, Dolby compris.", step = 2,
+        fix = ZapFix.MPV, fixLabel = "Changer de lecteur pour moi",
+        doneSay = "C'est fait. Relancez le film : vous avez le son ?", next = "sv3"),
     "sv3" to ZapNode(ZapPose.POINT, "Je change le réglage du son du lecteur.",
         "J'utilise une autre sortie du son. Ça règle le son sur [certaines box|certains appareils].", step = 3,
         fix = ZapFix.AUDIO_OPENSLES, fixLabel = "Changer la sortie audio pour moi",
@@ -267,7 +284,11 @@ private val TREE: Map<String, ZapNode> = mapOf(
         fix = ZapFix.PROFILE, fixLabel = "Passer sur le profil {p} pour moi",
         doneSay = "C'est fait, vous êtes sur le profil {p}. Relancez : l'image est revenue ?", next = "im1"),
     "im1" to ZapNode(ZapPose.POINT, "Je vais changer de lecteur vidéo.", step = 2,
-        fix = ZapFix.VLC, fixLabel = "Changer de lecteur pour moi", doneSay = "C'est fait. Relancez : l'image est revenue ?", next = "im2"),
+        fix = ZapFix.VLC, fixLabel = "Changer de lecteur pour moi", doneSay = "C'est fait. Relancez : l'image est revenue ?", next = "im3"),
+    "im3" to ZapNode(ZapPose.POINT, "Il me reste un troisième lecteur vidéo.",
+        "C'est un troisième lecteur, très solide avec les flux difficiles.", step = 2,
+        fix = ZapFix.MPV, fixLabel = "Changer de lecteur pour moi",
+        doneSay = "C'est fait. Relancez : l'image est revenue ?", next = "im2"),
     "im2" to ZapNode(ZapPose.POINT, "Je change la façon dont le lecteur affiche l'image.", "[La box|L'appareil] décodera l'image autrement.", step = 3,
         fix = ZapFix.HW_OFF, fixLabel = "Le faire pour moi", doneSay = "C'est fait. Relancez : l'image est revenue ?", next = "rb1"),
 
@@ -278,7 +299,11 @@ private val TREE: Map<String, ZapNode> = mapOf(
         "Cherchez-le avec la loupe : il existe souvent en plusieurs versions (VF, VOSTFR, 4K…). Essayez-en une autre.",
         step = 2, options = ok("vo3")),
     "vo3" to ZapNode(ZapPose.POINT, "Je vais essayer l'autre lecteur vidéo.", step = 3,
-        fix = ZapFix.VLC, fixLabel = "Changer de lecteur pour moi", doneSay = "C'est fait. Relancez le film : ça marche ?", next = "tech"),
+        fix = ZapFix.VLC, fixLabel = "Changer de lecteur pour moi", doneSay = "C'est fait. Relancez le film : ça marche ?", next = "vo4"),
+    "vo4" to ZapNode(ZapPose.POINT, "Il me reste un troisième lecteur vidéo.",
+        "C'est un troisième lecteur, très solide avec les flux difficiles.", step = 3,
+        fix = ZapFix.MPV, fixLabel = "Changer de lecteur pour moi",
+        doneSay = "C'est fait. Relancez le film : ça marche ?", next = "tech"),
 
     // Erreur, rien ne charge
     "ne1" to ZapNode(ZapPose.THINK, "Internet marche-t-il sur [la box|votre appareil] ?", "Par exemple, est-ce que YouTube fonctionne ?", step = 3,
@@ -460,6 +485,8 @@ private fun applyFullProfile1(s: LocalStore) {
 /** Étape déjà sans objet (ex. le lecteur est déjà sur VLC) : Zap passe à la suivante. */
 private fun alreadyDone(fix: ZapFix, s: LocalStore) = when (fix) {
     ZapFix.VLC -> s.playerEngine == "vlc"
+    // Déjà sur mpv, ou appareil qui ne peut pas le faire tourner (Android < 8, processeur x86).
+    ZapFix.MPV -> s.playerEngine == "mpv" || !com.extv.player.player.MpvPlayerActivity.isSupported()
     ZapFix.AUDIO_OPENSLES -> s.audioOutput == "opensles"
     ZapFix.HW_OFF -> !s.hwDecoding
     ZapFix.PROFILE, ZapFix.PROFILE1, ZapFix.RELOAD -> false
@@ -470,6 +497,7 @@ private fun applyFix(fix: ZapFix, s: LocalStore, profile: Int) {
         ZapFix.PROFILE -> applyProfile(s, profile)
         ZapFix.PROFILE1 -> applyFullProfile1(s)
         ZapFix.VLC -> s.playerEngine = "vlc"
+        ZapFix.MPV -> s.playerEngine = "mpv"
         ZapFix.AUDIO_OPENSLES -> s.audioOutput = "opensles"
         ZapFix.HW_OFF -> s.hwDecoding = false
         ZapFix.RELOAD -> App.instance.resetRepository()
