@@ -2,7 +2,15 @@ package com.extv.player.ui
 
 import android.content.Intent
 import android.provider.Settings
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -87,7 +95,7 @@ fun SendToTvDialog(media: TvCast.Media, onDismiss: () -> Unit, onSent: (String) 
                             .padding(horizontal = 14.dp, vertical = 12.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Text("📺", fontSize = 20.sp)
+                        CastIcon(Modifier.size(22.dp))
                         Spacer(Modifier.width(12.dp))
                         Column(Modifier.weight(1f)) {
                             Text(t.name, fontWeight = FontWeight.Bold)
@@ -129,4 +137,37 @@ fun SendToTvDialog(media: TvCast.Media, onDismiss: () -> Unit, onSent: (String) 
             TextButton(onClick = { if (sending == null) onDismiss() }) { Text("Annuler", color = C.TextDim) }
         },
     )
+}
+
+/** Icône « Cast » habituelle : écran ouvert en bas à gauche, avec trois ondes qui en partent. */
+@Composable
+fun CastIcon(modifier: Modifier = Modifier, color: Color = Color.White) {
+    Canvas(modifier) {
+        val w = size.width
+        val h = size.height
+        val stroke = w * 0.09f
+        // Cadre de l'écran, ouvert sur le coin bas gauche (là où partent les ondes).
+        val frame = Path().apply {
+            moveTo(w * 0.06f, h * 0.36f)
+            lineTo(w * 0.06f, h * 0.16f)
+            lineTo(w * 0.94f, h * 0.16f)
+            lineTo(w * 0.94f, h * 0.84f)
+            lineTo(w * 0.62f, h * 0.84f)
+        }
+        drawPath(frame, color, style = Stroke(stroke, cap = StrokeCap.Round, join = StrokeJoin.Round))
+        val origin = Offset(w * 0.06f, h * 0.84f)
+        // Point d'origine puis deux arcs concentriques.
+        drawCircle(color, radius = w * 0.075f, center = Offset(origin.x + w * 0.04f, origin.y - w * 0.04f))
+        for (r in listOf(w * 0.26f, w * 0.46f)) {
+            drawArc(
+                color,
+                startAngle = 270f,
+                sweepAngle = 90f,
+                useCenter = false,
+                topLeft = Offset(origin.x - r, origin.y - r),
+                size = Size(r * 2, r * 2),
+                style = Stroke(stroke, cap = StrokeCap.Round),
+            )
+        }
+    }
 }
