@@ -79,6 +79,7 @@ import com.extv.player.data.ContentType
 import com.extv.player.data.Profile
 import com.extv.player.data.ProfileType
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.collectLatest
 import java.util.UUID
 
 // --- Choix du profil -----------------------------------------------------------------------------
@@ -409,11 +410,29 @@ fun HomeScreen(onNavigate: (String) -> Unit, onSwitchProfile: () -> Unit) {
 
     val expiration = account.value?.expDate?.let { "Abonnement valable jusqu'au ${formatLongDate(it)}" }
     account.value?.expDate?.let { ExpiryWarning(it) }
-    // Connexions en cours, actualisées toutes les 30 secondes.
-    val connections = androidx.compose.runtime.produceState<AccountInfo?>(null, app.store.activeProfileId) {
-        while (true) {
-            runCatching { repo.accountInfo() }.getOrNull()?.let { value = it }
-            kotlinx.coroutines.delay(30_000)
+    // Connexions en cours. Le serveur compte encore un moment la chaîne ou le film que cet appareil vient de
+    // quitter : pendant 2 min après le retour sur l'accueil, cette connexion est comptée comme la nôtre (sinon
+    // « 2 utilisateurs » s'affichait à tort, signalé par JONATHAN le 16/12/2026), et le compteur est relu
+    // toutes les 5 s au lieu de 30 s. Rien n'est lu pendant qu'un lecteur est ouvert par-dessus l'accueil.
+    val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
+    val resumedAt = androidx.compose.runtime.produceState(System.currentTimeMillis(), lifecycle) {
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, e ->
+            if (e == androidx.lifecycle.Lifecycle.Event.ON_RESUME) value = System.currentTimeMillis()
+        }
+        lifecycle.addObserver(observer)
+        awaitDispose { lifecycle.removeObserver(observer) }
+    }
+    val connections = androidx.compose.runtime.produceState<Pair<Int, Int?>?>(null, app.store.activeProfileId) {
+        lifecycle.currentStateFlow.collectLatest { state ->
+            if (!state.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) return@collectLatest
+            while (true) {
+                val grace = System.currentTimeMillis() - resumedAt.value < 120_000
+                runCatching { repo.accountInfo() }.getOrNull()?.let {
+                    val active = it.activeConnections ?: 0
+                    value = (if (grace) maxOf(1, active) else active + 1) to it.maxConnections
+                }
+                kotlinx.coroutines.delay(if (grace) 5_000 else 30_000)
+            }
         }
     }
 
@@ -421,8 +440,8 @@ fun HomeScreen(onNavigate: (String) -> Unit, onSwitchProfile: () -> Unit) {
         TopBar(
             compact = compact,
             now = now,
-            users = connections.value?.let { (it.activeConnections ?: 0) + 1 },
-            maxUsers = connections.value?.maxConnections,
+            users = connections.value?.first,
+            maxUsers = connections.value?.second,
             onBackupFavorites = { withPermissions(writePermissions, ::backupFavorites) },
             onRestoreFavorites = { restoreFavorites() },
             onProfiles = onSwitchProfile,

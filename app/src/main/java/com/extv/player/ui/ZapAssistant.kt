@@ -8,6 +8,7 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -42,6 +43,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -63,6 +65,16 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.viewinterop.AndroidView
+import android.view.TextureView
+import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
+import androidx.media3.datasource.okhttp.OkHttpDataSource
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.withTimeoutOrNull
 import com.extv.player.App
 import com.extv.player.data.LocalStore
 import kotlinx.coroutines.delay
@@ -75,7 +87,7 @@ import kotlinx.coroutines.launch
  * mais ne l'affiche jamais. Si Zap n'arrive pas à dépanner, il remet le profil 1 (demande de JONATHAN, 15/12/2026) ;
  * si l'abonné quitte en cours de route, tout est remis comme avant.
  */
-private enum class ZapFix { PROFILE, PROFILE1, VLC, AUDIO_OPENSLES, HW_OFF, RELOAD }
+private enum class ZapFix { PROFILE, PROFILE1, VLC, MPV, AUDIO_OPENSLES, HW_OFF, RELOAD }
 
 private enum class OptKind { NORMAL, YES, NO, ACTION, TRY }
 
@@ -123,6 +135,12 @@ private const val VERSION = "@version"
 private const val UPDATE = "@update"
 /** Zap vérifie l'abonnement (statut et date d'expiration), puis va sur « accOk », « exp » ou « ne3 ». */
 private const val ACCOUNT = "@account"
+/** Zap lance la chaîne témoin (« wt1 », puis « wtOk » ou « wtKo »). */
+private const val WITNESS = "@witness"
+/** Zap mesure la vitesse vers le serveur, puis va sur « spFast », « spMid », « spSlow » ou « spErr ». */
+private const val SPEED = "@speed"
+/** Zap regarde comment l'appareil est relié à Internet : Wi-Fi « cu4 », câble « cu6 », sinon il demande (« cu3 »). */
+private const val LINK = "@link"
 private const val TOTAL_STEPS = 8
 
 private fun ok(next: String) = listOf(
@@ -159,7 +177,7 @@ private val TREE: Map<String, ZapNode> = mapOf(
 
     // Une chaîne ne démarre pas
     "ch0" to ZapNode(ZapPose.THINK, "Une seule chaîne, ou toutes les chaînes ?", step = 1,
-        options = listOf(ZapOpt("Une seule chaîne", "ch1"), ZapOpt("Toutes les chaînes", "mu1"))),
+        options = listOf(ZapOpt("Une seule chaîne", "ch1"), ZapOpt("Toutes les chaînes", "$ACCOUNT:accCh:mu1"))),
     "ch1" to ZapNode(ZapPose.POINT, "Essayez une autre qualité de la même chaîne.",
         "Juste à côté dans la liste, il y a souvent la même chaîne en **FHD**, **HD** ou **SD**.", step = 2, options = ok("chP")),
     "chP" to ZapNode(ZapPose.POINT, "Je vais passer vos réglages sur le profil {p}.", PROFILE_SUB, step = 3,
@@ -168,7 +186,12 @@ private val TREE: Map<String, ZapNode> = mapOf(
     "ch2" to ZapNode(ZapPose.POINT, "Je vais changer de lecteur vidéo.",
         "C'est l'autre lecteur de l'appli. Il lit certaines chaînes que le lecteur normal refuse.", step = 4,
         fix = ZapFix.VLC, fixLabel = "Changer de lecteur pour moi",
-        doneSay = "C'est fait, j'ai changé de lecteur. Relancez la chaîne : ça marche ?", next = "ch4"),
+        doneSay = "C'est fait, j'ai changé de lecteur. Relancez la chaîne : ça marche ?", next = "ch3"),
+    // Troisième lecteur (mpv), quand les deux premiers n'y arrivent pas (demande de JONATHAN, 16/12/2026).
+    "ch3" to ZapNode(ZapPose.POINT, "Il me reste un troisième lecteur vidéo.",
+        "C'est un troisième lecteur, très solide avec les flux difficiles.", step = 5,
+        fix = ZapFix.MPV, fixLabel = "Changer de lecteur pour moi",
+        doneSay = "C'est fait, j'ai pris le troisième lecteur. Relancez la chaîne : ça marche ?", next = "ch4"),
     "ch4" to ZapNode(ZapPose.SAD, "La chaîne est peut-être en panne chez le fournisseur.",
         "Ça arrive, et en général ça revient tout seul. Réessayez dans 30 minutes. Je remets vos réglages sur le profil 1.", step = 5,
         profile1 = true,
@@ -177,18 +200,18 @@ private val TREE: Map<String, ZapNode> = mapOf(
     // Le même abonnement sur un autre appareil
     "mu1" to ZapNode(ZapPose.THINK, "Quelqu'un regarde-t-il avec le même abonnement sur un autre appareil ?",
         "Une autre télé, un téléphone, une tablette…", step = 2,
-        options = listOf(ZapOpt("Oui, peut-être", "mu2"), ZapOpt("Non, personne", "ne1"))),
+        options = listOf(ZapOpt("Oui, peut-être", "mu2"), ZapOpt("Non, personne", "wt0"))),
     "mu2" to ZapNode(ZapPose.WOW, "Voilà sûrement le problème !",
         "Un abonnement ne marche que sur **un seul écran à la fois**. Arrêtez l'autre appareil, attendez une minute, puis relancez la chaîne.",
         step = 3, options = ok("chP")),
 
     // Ça coupe, ça fige
     "cu0" to ZapNode(ZapPose.THINK, "Ça coupe sur toutes les chaînes, ou une seule ?", step = 1,
-        options = listOf(ZapOpt("Une seule chaîne", "cu1"), ZapOpt("Toutes les chaînes", "cu2"))),
+        options = listOf(ZapOpt("Une seule chaîne", "cu1"), ZapOpt("Toutes les chaînes", "$ACCOUNT:accCu:cu2"))),
     "cu1" to ZapNode(ZapPose.POINT, "Prenez la même chaîne dans une qualité plus légère.",
         "La version **HD** ou **SD** demande moins d'Internet que la **FHD**.", step = 2, options = ok("cuP")),
     "cu2" to ZapNode(ZapPose.THINK, "Quelqu'un utilise-t-il l'abonnement ailleurs en même temps ?", step = 2,
-        options = listOf(ZapOpt("Oui, peut-être", "mu2"), ZapOpt("Non", "cu3"))),
+        options = listOf(ZapOpt("Oui, peut-être", "mu2"), ZapOpt("Non", "sp0"))),
     "cu3" to ZapNode(ZapPose.THINK, "[Votre box TV est branchée comment à Internet ?|Votre appareil est connecté comment à Internet ?]", step = 3,
         options = listOf(ZapOpt("En Wi-Fi", "cu4"), ZapOpt("[Avec un câble|En 4G ou 5G]", "cu6"), ZapOpt("Je ne sais pas", "cu4"))),
     "cu4" to ZapNode(ZapPose.POINT, "Le Wi-Fi est souvent la cause des coupures.",
@@ -202,6 +225,10 @@ private val TREE: Map<String, ZapNode> = mapOf(
         doneSay = "C'est fait, vous êtes sur le profil {p}. Regardez quelques minutes : c'est mieux ?", next = "cu5"),
     "cu5" to ZapNode(ZapPose.POINT, "Je vais essayer l'autre lecteur vidéo.", "Il réagit différemment aux coupures.", step = 7,
         fix = ZapFix.VLC, fixLabel = "Changer de lecteur pour moi",
+        doneSay = "C'est fait. Regardez quelques minutes : c'est mieux ?", next = "cu7"),
+    "cu7" to ZapNode(ZapPose.POINT, "Il me reste un troisième lecteur vidéo.",
+        "C'est un troisième lecteur, très solide avec les flux difficiles.", step = 7,
+        fix = ZapFix.MPV, fixLabel = "Changer de lecteur pour moi",
         doneSay = "C'est fait. Regardez quelques minutes : c'est mieux ?", next = "tech"),
 
     // Pas de son
@@ -222,7 +249,11 @@ private val TREE: Map<String, ZapNode> = mapOf(
         "Pendant la lecture, [appuyez sur **OK**|touchez l'écran], allez sur le **« i » doré**, puis choisissez une autre piste audio.",
         path = "[Lecture › OK › i › Audio|Lecture › touchez l'écran › i › Audio]", step = 3, options = ok("so4")),
     "so4" to ZapNode(ZapPose.POINT, "Je vais changer de lecteur vidéo.", step = 4,
-        fix = ZapFix.VLC, fixLabel = "Changer de lecteur pour moi", doneSay = "C'est fait. Relancez : vous avez le son ?", next = "so5"),
+        fix = ZapFix.VLC, fixLabel = "Changer de lecteur pour moi", doneSay = "C'est fait. Relancez : vous avez le son ?", next = "so6"),
+    "so6" to ZapNode(ZapPose.POINT, "Il me reste un troisième lecteur vidéo.",
+        "C'est un troisième lecteur, très solide avec les flux difficiles.", step = 4,
+        fix = ZapFix.MPV, fixLabel = "Changer de lecteur pour moi",
+        doneSay = "C'est fait. Relancez : vous avez le son ?", next = "so5"),
     "so5" to ZapNode(ZapPose.POINT, "Je change le réglage du son du lecteur.",
         "J'utilise une autre sortie du son. Ça règle le son sur [certaines box|certains appareils].", step = 5,
         fix = ZapFix.AUDIO_OPENSLES, fixLabel = "Changer la sortie audio pour moi",
@@ -234,7 +265,11 @@ private val TREE: Map<String, ZapNode> = mapOf(
         path = "[Film › OK › i › Audio|Film › touchez l'écran › i › Audio]", step = 1, options = ok("sv2")),
     "sv2" to ZapNode(ZapPose.POINT, "Je vais changer de lecteur vidéo.",
         "Les films ont souvent un son **Dolby** que [certaines box|certains appareils] ne savent pas lire. L'autre lecteur sait le lire lui-même.", step = 2,
-        fix = ZapFix.VLC, fixLabel = "Changer de lecteur pour moi", doneSay = "C'est fait. Relancez le film : vous avez le son ?", next = "sv3"),
+        fix = ZapFix.VLC, fixLabel = "Changer de lecteur pour moi", doneSay = "C'est fait. Relancez le film : vous avez le son ?", next = "sv5"),
+    "sv5" to ZapNode(ZapPose.POINT, "Il me reste un troisième lecteur vidéo.",
+        "Il sait lire lui-même presque tous les sons, Dolby compris.", step = 2,
+        fix = ZapFix.MPV, fixLabel = "Changer de lecteur pour moi",
+        doneSay = "C'est fait. Relancez le film : vous avez le son ?", next = "sv3"),
     "sv3" to ZapNode(ZapPose.POINT, "Je change le réglage du son du lecteur.",
         "J'utilise une autre sortie du son. Ça règle le son sur [certaines box|certains appareils].", step = 3,
         fix = ZapFix.AUDIO_OPENSLES, fixLabel = "Changer la sortie audio pour moi",
@@ -249,7 +284,11 @@ private val TREE: Map<String, ZapNode> = mapOf(
         fix = ZapFix.PROFILE, fixLabel = "Passer sur le profil {p} pour moi",
         doneSay = "C'est fait, vous êtes sur le profil {p}. Relancez : l'image est revenue ?", next = "im1"),
     "im1" to ZapNode(ZapPose.POINT, "Je vais changer de lecteur vidéo.", step = 2,
-        fix = ZapFix.VLC, fixLabel = "Changer de lecteur pour moi", doneSay = "C'est fait. Relancez : l'image est revenue ?", next = "im2"),
+        fix = ZapFix.VLC, fixLabel = "Changer de lecteur pour moi", doneSay = "C'est fait. Relancez : l'image est revenue ?", next = "im3"),
+    "im3" to ZapNode(ZapPose.POINT, "Il me reste un troisième lecteur vidéo.",
+        "C'est un troisième lecteur, très solide avec les flux difficiles.", step = 2,
+        fix = ZapFix.MPV, fixLabel = "Changer de lecteur pour moi",
+        doneSay = "C'est fait. Relancez : l'image est revenue ?", next = "im2"),
     "im2" to ZapNode(ZapPose.POINT, "Je change la façon dont le lecteur affiche l'image.", "[La box|L'appareil] décodera l'image autrement.", step = 3,
         fix = ZapFix.HW_OFF, fixLabel = "Le faire pour moi", doneSay = "C'est fait. Relancez : l'image est revenue ?", next = "rb1"),
 
@@ -260,7 +299,11 @@ private val TREE: Map<String, ZapNode> = mapOf(
         "Cherchez-le avec la loupe : il existe souvent en plusieurs versions (VF, VOSTFR, 4K…). Essayez-en une autre.",
         step = 2, options = ok("vo3")),
     "vo3" to ZapNode(ZapPose.POINT, "Je vais essayer l'autre lecteur vidéo.", step = 3,
-        fix = ZapFix.VLC, fixLabel = "Changer de lecteur pour moi", doneSay = "C'est fait. Relancez le film : ça marche ?", next = "tech"),
+        fix = ZapFix.VLC, fixLabel = "Changer de lecteur pour moi", doneSay = "C'est fait. Relancez le film : ça marche ?", next = "vo4"),
+    "vo4" to ZapNode(ZapPose.POINT, "Il me reste un troisième lecteur vidéo.",
+        "C'est un troisième lecteur, très solide avec les flux difficiles.", step = 3,
+        fix = ZapFix.MPV, fixLabel = "Changer de lecteur pour moi",
+        doneSay = "C'est fait. Relancez le film : ça marche ?", next = "tech"),
 
     // Erreur, rien ne charge
     "ne1" to ZapNode(ZapPose.THINK, "Internet marche-t-il sur [la box|votre appareil] ?", "Par exemple, est-ce que YouTube fonctionne ?", step = 3,
@@ -323,6 +366,47 @@ private val TREE: Map<String, ZapNode> = mapOf(
         options = listOf(ZapOpt("Lancer la mise à jour", UPDATE, OptKind.ACTION), ZapOpt("Plus tard", CLOSE))),
     "mjErr" to ZapNode(ZapPose.SHRUG, "Je n'arrive pas à vérifier la version.", "Vérifiez qu'Internet fonctionne, puis réessayez.", step = 4,
         options = listOf(ZapOpt("Réessayer", VERSION), ZapOpt("Toujours pas", "ne1", OptKind.NO, react = ZapPose.SHRUG))),
+
+    // --- Outils de Zap (demande de JONATHAN, 16/12/2026) ---------------------------------------
+    // Abonnement déjà utilisé : le serveur compte les écrans ouverts (« {c} » = « 1 sur 1 »).
+    "accBusy" to ZapNode(ZapPose.WOW, "Votre abonnement est déjà utilisé sur un autre appareil !",
+        "Il ne marche que sur **un seul écran à la fois**. Arrêtez l'autre appareil (télé, téléphone, tablette…), attendez une minute, puis relancez la chaîne.",
+        path = "Écrans ouverts : {c}", step = 3, options = ok("chP")),
+    "accCh" to ZapNode(ZapPose.JOY, "Votre abonnement est bon, et personne d'autre ne l'utilise.", "Continuons.",
+        path = "Valable jusqu'au {d}", step = 2, options = listOf(ZapOpt("Continuer", "wt0", OptKind.YES))),
+    "accCu" to ZapNode(ZapPose.JOY, "Votre abonnement est bon, et personne d'autre ne l'utilise.", "Continuons.",
+        path = "Valable jusqu'au {d}", step = 2, options = listOf(ZapOpt("Continuer", "sp0", OptKind.YES))),
+
+    // Chaîne témoin : une chaîne gratuite hors abonnement. Si elle passe, l'appareil et Internet vont bien.
+    "wt0" to ZapNode(ZapPose.POINT, "Je vais lancer une chaîne de test.",
+        "C'est une chaîne gratuite qui marche presque toujours. Si elle passe, [votre box|votre appareil] et Internet vont bien.", step = 3,
+        options = listOf(ZapOpt("Lancer la chaîne de test", WITNESS, OptKind.ACTION), ZapOpt("Passer cette étape", "wtR"))),
+    "wt1" to ZapNode(ZapPose.WORK, "Je lance la chaîne de test…", "Ça peut prendre quelques secondes.", step = 3,
+        options = listOf(ZapOpt("Passer cette étape", "wtR"))),
+    "wtOk" to ZapNode(ZapPose.JOY, "La chaîne de test marche !",
+        "Donc [votre box|votre appareil] et Internet vont bien : c'est du côté des chaînes de l'abonnement que ça coince.", step = 4,
+        options = listOf(ZapOpt("Continuer", "wtR", OptKind.YES))),
+    "wtKo" to ZapNode(ZapPose.SAD, "Même ma chaîne de test ne passe pas.",
+        "Le souci vient donc de la connexion Internet, pas de vos chaînes.", step = 4,
+        options = listOf(ZapOpt("Continuer", "ne2", OptKind.YES))),
+    "wtR" to ZapNode(ZapPose.POINT, "Je recharge les listes de chaînes.", step = 5,
+        fix = ZapFix.RELOAD, fixLabel = "Recharger pour moi", doneSay = "C'est fait, les listes sont rechargées. Ça marche ?", next = "chP"),
+
+    // Test de débit vers le serveur de l'abonnement (« {s} » = vitesse mesurée, jamais dite à voix haute).
+    "sp0" to ZapNode(ZapPose.POINT, "Je vais mesurer la vitesse de votre Internet.",
+        "Je télécharge un morceau de film depuis votre serveur pendant quelques secondes.", step = 3,
+        options = listOf(ZapOpt("Mesurer la vitesse", SPEED, OptKind.ACTION), ZapOpt("Passer cette étape", "cu3"))),
+    "spFast" to ZapNode(ZapPose.JOY, "Votre Internet est assez rapide !",
+        "Même la qualité **FHD** passe sans souci : ce n'est pas la vitesse qui fait couper.",
+        path = "Vitesse mesurée : {s}", step = 4, options = listOf(ZapOpt("Continuer", "cuP", OptKind.YES))),
+    "spMid" to ZapNode(ZapPose.POINT, "Votre Internet suffit pour la HD, mais c'est juste pour la FHD.",
+        "Prenez les chaînes en **HD** plutôt qu'en **FHD** : elles demandent deux fois moins d'Internet.",
+        path = "Vitesse mesurée : {s}", step = 4, options = ok(LINK)),
+    "spSlow" to ZapNode(ZapPose.SAD, "Votre Internet est trop lent pour regarder sans coupure.",
+        "En attendant, prenez les chaînes en **SD**. Voyons d'où vient la lenteur.",
+        path = "Vitesse mesurée : {s}", step = 4, options = listOf(ZapOpt("Continuer", LINK, OptKind.YES))),
+    "spErr" to ZapNode(ZapPose.SHRUG, "Je n'arrive pas à mesurer la vitesse.", step = 4,
+        options = listOf(ZapOpt("Réessayer", SPEED), ZapOpt("Continuer", "cu3"))),
 
     // Profil 1 à la demande (demande de JONATHAN, 15/12/2026) : il reste en place, même si l'abonné quitte.
     "p1" to ZapNode(ZapPose.POINT, "Je vais remettre vos réglages sur le profil 1.",
@@ -401,6 +485,8 @@ private fun applyFullProfile1(s: LocalStore) {
 /** Étape déjà sans objet (ex. le lecteur est déjà sur VLC) : Zap passe à la suivante. */
 private fun alreadyDone(fix: ZapFix, s: LocalStore) = when (fix) {
     ZapFix.VLC -> s.playerEngine == "vlc"
+    // Déjà sur mpv, ou appareil qui ne peut pas le faire tourner (Android < 8, processeur x86).
+    ZapFix.MPV -> s.playerEngine == "mpv" || !com.extv.player.player.MpvPlayerActivity.isSupported()
     ZapFix.AUDIO_OPENSLES -> s.audioOutput == "opensles"
     ZapFix.HW_OFF -> !s.hwDecoding
     ZapFix.PROFILE, ZapFix.PROFILE1, ZapFix.RELOAD -> false
@@ -411,10 +497,18 @@ private fun applyFix(fix: ZapFix, s: LocalStore, profile: Int) {
         ZapFix.PROFILE -> applyProfile(s, profile)
         ZapFix.PROFILE1 -> applyFullProfile1(s)
         ZapFix.VLC -> s.playerEngine = "vlc"
+        ZapFix.MPV -> s.playerEngine = "mpv"
         ZapFix.AUDIO_OPENSLES -> s.audioOutput = "opensles"
         ZapFix.HW_OFF -> s.hwDecoding = false
         ZapFix.RELOAD -> App.instance.resetRepository()
     }
+}
+
+/** Le serveur compte déjà autant d'écrans ouverts que l'abonnement en permet. */
+private fun accountBusy(i: com.extv.player.data.AccountInfo): Boolean {
+    val max = i.maxConnections ?: return false
+    val active = i.activeConnections ?: return false
+    return max > 0 && active >= max
 }
 
 // --- Écran ---------------------------------------------------------------------------------------
@@ -515,9 +609,21 @@ fun ZapAssistant(
     var touch by remember { mutableStateOf(resumeFrom?.touch ?: detectTouch(context)) }
     var newVersion by remember { mutableStateOf<com.extv.player.data.Updater.Release?>(null) }
     var accountEnd by remember { mutableStateOf<Long?>(null) }
+    var accountCons by remember { mutableStateOf<String?>(null) }
+    var speed by remember { mutableStateOf<Double?>(null) }
+    var witnessRun by remember { mutableIntStateOf(0) }
     fun fill(text: String) = adapt(text, touch).replace("{p}", profile.toString())
         .replace("{v}", com.extv.player.data.Updater.currentVersion).replace("{n}", newVersion?.versionName ?: "")
         .replace("{d}", accountEnd?.let { formatLongDate(it) } ?: "")
+        .replace("{c}", accountCons ?: "")
+        .replace("{s}", speed?.let { "%.1f Mbit/s".format(java.util.Locale.FRANCE, it) } ?: "")
+    /** Ligne du bas cachée quand la valeur à afficher manque (abonnement sans date de fin, etc.). */
+    fun fillPath(p: String) = when {
+        "{d}" in p && accountEnd == null -> ""
+        "{c}" in p && accountCons == null -> ""
+        "{s}" in p && speed == null -> ""
+        else -> fill(p)
+    }
 
     var say: String
     var sub: String
@@ -525,13 +631,13 @@ fun ZapAssistant(
     var options: List<ZapOpt>
     var pose: ZapPose
     if (node.fix != null && !done) {
-        say = fill(node.say); sub = fill(node.sub); path = if ("{d}" in node.path && accountEnd == null) "" else fill(node.path); pose = node.pose
+        say = fill(node.say); sub = fill(node.sub); path = fillPath(node.path); pose = node.pose
         options = listOf(ZapOpt(fill(node.fixLabel), ACT, OptKind.ACTION), ZapOpt("Passer cette étape", node.next))
     } else if (node.fix != null) {
         say = fill(node.doneSay); sub = ""; path = ""; pose = if (cheer) ZapPose.JOY else ZapPose.OPEN
         options = ok(node.next)
     } else {
-        say = fill(node.say); sub = fill(node.sub); path = if ("{d}" in node.path && accountEnd == null) "" else fill(node.path); pose = node.pose
+        say = fill(node.say); sub = fill(node.sub); path = fillPath(node.path); pose = node.pose
         options = node.options.map { ZapOpt(fill(it.text), it.to, it.kind, it.react) }
             .filter { it.text.isNotBlank() && (it.to != RETRY || fromUpdate) }
     }
@@ -563,9 +669,93 @@ fun ZapAssistant(
         return to
     }
 
+    /** Passe à une question trouvée par un outil de Zap (le « Retour » ramène à la question d'avant). */
+    fun jump(to: String) {
+        history.add(HistoryEntry(current, done))
+        current = to
+        done = false
+        busyPose = null
+    }
+
+    /**
+     * Zap vérifie l'abonnement : expiré, ou déjà utilisé sur un autre écran (le serveur compte les écrans ouverts).
+     * « @account:ok:échec » choisit la question suivante si tout va bien et s'il n'arrive pas à vérifier.
+     */
+    fun checkAccount(target: String) {
+        val parts = target.split(':')
+        val okNode = parts.getOrNull(1) ?: "accOk"
+        val failNode = parts.getOrNull(2) ?: "ne3"
+        resumed = false
+        busyPose = ZapPose.WORK
+        busyText = "Je vérifie votre abonnement…"
+        voice.enqueue(busyText)
+        scope.launch {
+            val started = System.currentTimeMillis()
+            suspend fun load() = runCatching { App.instance.repository()?.accountInfo() }.getOrNull()
+            var info = load()
+            // Une chaîne arrêtée il y a quelques secondes peut encore compter comme écran ouvert : Zap revérifie.
+            if (info != null && accountBusy(info)) {
+                delay(5000)
+                info = load() ?: info
+            }
+            delay((1500 - (System.currentTimeMillis() - started)).coerceAtLeast(0))
+            accountEnd = info?.expDate
+            accountCons = info?.let { "${it.activeConnections} sur ${it.maxConnections}" }
+            val expired = info != null && (
+                !info.authenticated ||
+                    (info.status != null && !info.status.equals("Active", ignoreCase = true)) ||
+                    (info.expDate != null && info.expDate < System.currentTimeMillis())
+                )
+            val to = when {
+                info == null -> failNode
+                expired -> "exp"
+                accountBusy(info) -> "accBusy"
+                else -> okNode
+            }
+            if (to == "exp") restoreIfNeeded()
+            jump(to)
+        }
+    }
+
     fun go(target: String, react: ZapPose?) {
         if (busy) return
+        if (target.startsWith(ACCOUNT)) { checkAccount(target); return }
         when (target) {
+            WITNESS -> {
+                resumed = false
+                witnessRun++
+                jump("wt1")
+                return
+            }
+            SPEED -> {
+                resumed = false
+                busyPose = ZapPose.WORK
+                busyText = "Je mesure la vitesse…"
+                voice.enqueue(busyText)
+                scope.launch {
+                    val mbps = com.extv.player.data.ZapTools.measureServerSpeed()
+                    speed = mbps
+                    jump(
+                        when {
+                            mbps == null -> "spErr"
+                            mbps >= com.extv.player.data.ZapTools.FHD_MBPS -> "spFast"
+                            mbps >= com.extv.player.data.ZapTools.HD_MBPS -> "spMid"
+                            else -> "spSlow"
+                        },
+                    )
+                }
+                return
+            }
+            LINK -> {
+                // Zap voit lui-même le branchement : plus besoin de le demander.
+                val to = when (com.extv.player.data.ZapTools.link(context)) {
+                    com.extv.player.data.ZapTools.Link.WIFI, com.extv.player.data.ZapTools.Link.MOBILE -> "cu4"
+                    com.extv.player.data.ZapTools.Link.ETHERNET -> "cu6"
+                    com.extv.player.data.ZapTools.Link.UNKNOWN -> "cu3"
+                }
+                go(to, react)
+                return
+            }
             CLOSE -> { close(); return }
             ANYDESK -> { restoreIfNeeded(); onAnyDesk(); return }
             RETRY -> {
@@ -590,33 +780,6 @@ fun ZapAssistant(
                         newVersion == null -> "mjOk"
                         else -> "mjNew"
                     }
-                    done = false
-                    busyPose = null
-                }
-                return
-            }
-            ACCOUNT -> {
-                resumed = false
-                busyPose = ZapPose.WORK
-                busyText = "Je vérifie votre abonnement…"
-                voice.enqueue(busyText)
-                scope.launch {
-                    val started = System.currentTimeMillis()
-                    val info = runCatching { App.instance.repository()?.accountInfo() }.getOrNull()
-                    delay((1500 - (System.currentTimeMillis() - started)).coerceAtLeast(0))
-                    accountEnd = info?.expDate
-                    val expired = info != null && (
-                        !info.authenticated ||
-                            (info.status != null && !info.status.equals("Active", ignoreCase = true)) ||
-                            (info.expDate != null && info.expDate < System.currentTimeMillis())
-                        )
-                    history.add(HistoryEntry(current, done))
-                    current = when {
-                        info == null -> "ne3"
-                        expired -> "exp"
-                        else -> "accOk"
-                    }
-                    if (current == "exp") restoreIfNeeded()
                     done = false
                     busyPose = null
                 }
@@ -734,6 +897,23 @@ fun ZapAssistant(
             val panel: @Composable (Modifier) -> Unit = { mod ->
                 Box(mod, contentAlignment = Alignment.CenterStart) {
                 Column(Modifier.fillMaxWidth().verticalScroll(scroll).padding(vertical = 8.dp, horizontal = 4.dp)) {
+                    if (witnessRun > 0 && (current == "wt1" || current == "wtOk")) {
+                        // Chaîne témoin, sans le son (Zap parle par-dessus). Zap passe tout seul au résultat.
+                        WitnessVideo(
+                            run = witnessRun,
+                            modifier = Modifier
+                                .fillMaxWidth(if (portrait) 1f else 0.55f)
+                                .aspectRatio(16f / 9f)
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(Color.Black),
+                        ) { works ->
+                            if (current == "wt1") {
+                                current = if (works) "wtOk" else "wtKo"
+                                done = false
+                            }
+                        }
+                        Spacer(Modifier.height(12.dp))
+                    }
                     Bubble(if (busy) busyText else say, if (busy) "" else sub, if (busy) "" else path, busy, portrait)
                     Spacer(Modifier.height(if (portrait) 14.dp else 14.dp))
                     OptionGrid(
@@ -801,6 +981,45 @@ fun ZapAssistant(
             }
         }
     }
+}
+
+/**
+ * Lit les chaînes témoins l'une après l'autre (15 s chacune au plus) et dit si une image est apparue.
+ * Lecteur à part, coupé dès que Zap passe à une autre question.
+ */
+@Composable
+private fun WitnessVideo(run: Int, modifier: Modifier, onResult: (Boolean) -> Unit) {
+    val context = LocalContext.current
+    val report by rememberUpdatedState(onResult)
+    val player = remember(run) {
+        ExoPlayer.Builder(context)
+            .setMediaSourceFactory(DefaultMediaSourceFactory(OkHttpDataSource.Factory(App.instance.http)))
+            .build()
+            .apply { volume = 0f; playWhenReady = true }
+    }
+    DisposableEffect(player) { onDispose { player.release() } }
+    LaunchedEffect(player) {
+        for (url in com.extv.player.data.ZapTools.WITNESS_STREAMS) {
+            val shown = CompletableDeferred<Boolean>()
+            val listener = object : Player.Listener {
+                override fun onRenderedFirstFrame() { shown.complete(true) }
+                override fun onPlayerError(error: PlaybackException) { shown.complete(false) }
+            }
+            player.addListener(listener)
+            player.setMediaItem(MediaItem.fromUri(url))
+            player.prepare()
+            val works = withTimeoutOrNull(15_000) { shown.await() } ?: false
+            player.removeListener(listener)
+            if (works) { report(true); return@LaunchedEffect }
+            player.stop()
+        }
+        report(false)
+    }
+    AndroidView(
+        factory = { TextureView(it) },
+        update = { player.setVideoTextureView(it) },
+        modifier = modifier,
+    )
 }
 
 @Composable

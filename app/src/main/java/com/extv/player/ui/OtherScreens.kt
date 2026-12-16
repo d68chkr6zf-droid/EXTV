@@ -427,22 +427,27 @@ fun SettingsScreen(onLockedCategories: () -> Unit, onSwitchProfile: () -> Unit) 
 
             Section("Lecteur")
             // Libre d'accès (sans le code) : l'abonné qui n'a pas de son doit pouvoir changer la sortie audio seul.
-            SettingRow("Sortie audio VLC (si pas de son)", if (store.audioOutput == "opensles") "OpenSL ES" else "AudioTrack (par défaut)") {
+            SettingRow("Sortie audio VLC/mpv (si pas de son)", if (store.audioOutput == "opensles") "OpenSL ES" else "AudioTrack (par défaut)") {
                 store.audioOutput = if (store.audioOutput == "opensles") "android_audiotrack" else "opensles"
                 changed()
             }
             if (!playerUnlocked) {
                 SettingRow("Réglages du lecteur", "Protégé par un code", first) { askPlayerPin = true }
             } else {
-                SettingRow("Lecteur vidéo", if (store.playerEngine == "native") "Natif (Android)" else "VLC", first) {
-                    store.playerEngine = if (store.playerEngine == "native") "vlc" else "native"
+                // Natif → VLC → mpv (seulement si l'appareil peut le faire tourner) → Natif.
+                SettingRow("Lecteur vidéo", when (store.playerEngine) { "vlc" -> "VLC"; "mpv" -> "mpv"; else -> "Natif (Android)" }, first) {
+                    store.playerEngine = when (store.playerEngine) {
+                        "native" -> "vlc"
+                        "vlc" -> if (com.extv.player.player.MpvPlayerActivity.isSupported()) "mpv" else "native"
+                        else -> "native"
+                    }
                     changed()
                 }
                 SettingRow("Fréquence d'écran adaptée (50/60 Hz, natif)", if (store.matchFrameRate) "Activé" else "Désactivé") {
                     store.matchFrameRate = !store.matchFrameRate
                     changed()
                 }
-                SettingRow("Décodage matériel (VLC)", if (store.hwDecoding) "Activé" else "Désactivé") {
+                SettingRow("Décodage matériel (VLC, mpv)", if (store.hwDecoding) "Activé" else "Désactivé") {
                     store.hwDecoding = !store.hwDecoding
                     changed()
                 }

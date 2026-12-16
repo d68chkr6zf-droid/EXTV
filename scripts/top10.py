@@ -291,10 +291,31 @@ def affiche():
     return out
 
 
+AGENDA = "https://www.allocine.fr/film/agenda/"
+UPCOMING_WEEKS = 3  # semaines de sorties à venir regardées (en plus de celle en cours)
+
+
+def upcoming(last_wed):
+    """Films qui sortent en France cette semaine puis les semaines suivantes (agenda des sorties AlloCiné)."""
+    out, seen = [], set()
+    for k in range(0, UPCOMING_WEEKS + 1):
+        t = time.gmtime(last_wed + 7 * k * 86400)
+        url = f"{AGENDA}sem-{t.tm_year:04d}-{t.tm_mon:02d}-{t.tm_mday:02d}/"
+        films = affiche_page(url)
+        print(f"Sorties du {t.tm_mday:02d}/{t.tm_mon:02d} : {len(films)} films")
+        for fid, title in films:
+            if fid not in seen:
+                seen.add(fid)
+                out.append((fid, title))
+        time.sleep(0.5)
+    return out
+
+
 def cinema():
     """Films en salle en France, titres français d'AlloCiné, dans cet ordre :
     1) le box-office de la semaine (rangs 1 à 20) ;
-    2) les autres films encore à l'affiche (rangs 21 à 999) : d'abord ceux des box-offices des semaines
+    2) les films qui sortent cette semaine et dans les 3 prochaines semaines, puis
+       les autres films encore à l'affiche (rangs 21 à 999) : d'abord ceux des box-offices des semaines
        précédentes, du plus récent au plus ancien (« Street Fighter », sorti il y a 6 semaines), puis les autres ;
     3) les films des box-offices des 6 derniers mois qui ne sont plus en salle (rangs 1001 et suivants).
     L'appli garde l'ordre des rangs 1 à 999 et classe les rangs 1001 et suivants par note."""
@@ -319,6 +340,14 @@ def cinema():
     showing = affiche()
     on_screen = {fid for fid, _ in showing}
     rank = max(20, len(out))
+    # Films qui sortent cette semaine et dans les 3 prochaines semaines (« I Play Rocky », en salle dans une semaine) :
+    # juste après le box-office, avant les films sortis depuis plus longtemps.
+    soon = upcoming(last_wed)
+    for fid, title in soon:
+        if fid not in seen and rank < OLD_RANK - 1:
+            seen.add(fid)
+            rank += 1
+            out.append({"kind": "CINEMA", "rank": rank, "title": title, "alt": [], "year": year})
     for fid, title, y in history:
         if fid in on_screen and rank < OLD_RANK - 1:
             rank += 1

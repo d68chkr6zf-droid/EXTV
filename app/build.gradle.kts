@@ -58,6 +58,19 @@ android {
     kotlinOptions {
         jvmTarget = "17"
     }
+    packaging {
+        jniLibs {
+            // VLC et mpv apportent chacun libc++_shared.so, du même NDK (r28, clang 19.0.1) : on n'en garde qu'un.
+            pickFirsts += "lib/*/libc++_shared.so"
+            // mpv seulement pour les processeurs ARM (toutes les box TV, téléphones et tablettes) : ~30 Mo de moins.
+            // Sur x86, l'appli bascule toute seule sur le lecteur Natif.
+            for (abi in listOf("x86", "x86_64")) {
+                for (lib in listOf("mpv", "player", "avcodec", "avdevice", "avfilter", "avformat", "avutil", "postproc", "swresample", "swscale")) {
+                    excludes += "lib/$abi/lib$lib.so"
+                }
+            }
+        }
+    }
     buildFeatures {
         compose = true
         buildConfig = true
@@ -87,6 +100,9 @@ dependencies {
 
     // Moteur de lecture VLC (tous codecs, HLS, MPEG-TS, sous-titres, pistes audio)
     implementation("org.videolan.android:libvlc-all:3.6.5")
+
+    // 3ᵉ lecteur : mpv (libmpv + FFmpeg), très robuste sur les flux abîmés. Android 8 minimum, processeurs ARM.
+    implementation("dev.jdtech.mpv:libmpv:0.5.1")
 
     // Lecteur natif Android (ExoPlayer / Media3), au choix dans les paramètres
     implementation("androidx.media3:media3-exoplayer:1.4.1")
