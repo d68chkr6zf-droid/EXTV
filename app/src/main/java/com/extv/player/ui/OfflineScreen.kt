@@ -166,6 +166,17 @@ fun OfflineScreen() {
         LazyColumn(verticalArrangement = Arrangement.spacedBy(12.dp)) {
             items(entries, key = { it.id }) { e ->
                 val status = remember(tick, e.id) { OfflineFilms.status(context, e) }
+                // Vitesse moyenne sur ~10 s (octets reçus entre deux relevés), et temps restant.
+                val samples = remember(e.id) { ArrayDeque<Pair<Long, Long>>() }
+                val speed = remember(tick, e.id) {
+                    if (status.state != OfflineFilms.State.RUNNING) { samples.clear(); 0L } else {
+                        val now = System.currentTimeMillis()
+                        samples.addLast(now to status.done)
+                        while (samples.size > 11) samples.removeFirst()
+                        val (t0, b0) = samples.first()
+                        if (now - t0 >= 2000) (status.done - b0) * 1000 / (now - t0) else 0L
+                    }
+                }
                 Row(
                     Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(C.Surface2).padding(10.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -187,7 +198,9 @@ fun OfflineScreen() {
                                 App.instance.store.position(e.resumeKey).takeIf { it > 0 }?.let { " · arrêté à ${formatDuration(it)}" }.orEmpty()
                             OfflineFilms.State.WAITING -> "En attente (une vidéo à la fois)"
                             OfflineFilms.State.RUNNING -> "Téléchargement ${(status.fraction * 100).toInt()} %" +
-                                (if (status.total > 0) " · ${OfflineFilms.formatBytes(status.done)} / ${OfflineFilms.formatBytes(status.total)}" else "")
+                                (if (status.total > 0) " · ${OfflineFilms.formatBytes(status.done)} / ${OfflineFilms.formatBytes(status.total)}" else "") +
+                                (if (speed > 0) " · ${OfflineFilms.formatBytes(speed)}/s (${speed * 8 / 1_000_000} Mbit/s)" else "") +
+                                (if (speed > 0 && status.total > status.done) " · reste ${formatDuration((status.total - status.done) * 1000 / speed)}" else "")
                             else -> status.message ?: "En pause"
                         }
                         Text(line, color = if (status.state == OfflineFilms.State.FAILED) C.Error else C.TextDim, fontSize = 13.sp, modifier = Modifier.padding(top = 4.dp))
