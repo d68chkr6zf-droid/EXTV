@@ -1,5 +1,7 @@
 package com.extv.player.ui
 
+import androidx.compose.ui.draw.drawWithContent
+
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.draw.drawBehind
@@ -334,7 +336,7 @@ fun HomeScreen(onNavigate: (String) -> Unit, onSwitchProfile: () -> Unit) {
         SmallTile("Favoris\nFilms & Séries", R.drawable.ic_fav_vod, m) { onNavigate(Routes.FAV_VOD) }
         SmallTile("Replay", R.drawable.ic_replay, m) { onNavigate(Routes.REPLAY) }
         // Films enregistrés sur le téléphone / la tablette (pas sur les box TV).
-        if (touchDevice) SmallTile("Hors\nconnexion", R.drawable.ic_offline, m) { onNavigate(Routes.OFFLINE) }
+        if (touchDevice) SmallTile("Films & séries\nhors connexion", R.drawable.ic_offline, m) { onNavigate(Routes.OFFLINE) }
     }
     // --- Sauvegarde / réintégration des favoris sur le boîtier ---
     val toast = rememberToast()
@@ -659,19 +661,12 @@ private fun SmallTile(label: String, icon: Int, modifier: Modifier, onClick: () 
         if (windowSize() == WindowSize.Compact) {
             Column(Modifier.align(Alignment.Center).padding(horizontal = 4.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 Icon(painterResource(icon), contentDescription = null, tint = if (focused) C.Accent else C.Text, modifier = Modifier.size(24.dp))
-                Text(label.replace("\n", " ").uppercase(), fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1, modifier = Modifier.padding(top = 6.dp))
+                FittingLabel(label.uppercase(), 11f, FontWeight.Bold, 0f, Modifier.padding(top = 6.dp), center = true)
             }
         } else {
             Row(Modifier.align(Alignment.Center).padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                 Icon(painterResource(icon), contentDescription = null, tint = if (focused) C.Accent else C.Text, modifier = Modifier.size(26.dp))
-                Text(
-                    label.uppercase(),
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.Bold,
-                    letterSpacing = 0.5.sp,
-                    maxLines = 2,
-                    modifier = Modifier.padding(start = 10.dp),
-                )
+                FittingLabel(label.uppercase(), 13f, FontWeight.Bold, 0.5f, Modifier.padding(start = 10.dp))
             }
         }
     }
@@ -750,6 +745,38 @@ private fun ExpiryWarning(expDate: Long) {
             androidx.compose.material3.TextButton(onClick = { close() }, modifier = Modifier.focusRequester(ok)) {
                 Text("OK", color = C.Accent, fontWeight = FontWeight.Bold)
             }
+        },
+    )
+}
+
+/**
+ * Libellé de petite tuile qui rapetisse jusqu'à tenir en entier : un mot n'est jamais coupé
+ * (« FILMS & SÉRIES / HORS CONNEXION » sur téléphone et tablette). Une ligne par « \n » du libellé.
+ */
+@Composable
+private fun FittingLabel(
+    text: String,
+    maxSize: Float,
+    weight: FontWeight,
+    spacing: Float,
+    modifier: Modifier,
+    center: Boolean = false,
+) {
+    val lines = text.count { it == '\n' } + 1
+    var size by remember(text) { mutableStateOf(maxSize) }
+    var ready by remember(text) { mutableStateOf(false) }
+    Text(
+        text,
+        fontSize = size.sp,
+        fontWeight = weight,
+        letterSpacing = spacing.sp,
+        lineHeight = (size * 1.2f).sp,
+        maxLines = lines,
+        softWrap = false,
+        textAlign = if (center) androidx.compose.ui.text.style.TextAlign.Center else null,
+        modifier = modifier.drawWithContent { if (ready) drawContent() },
+        onTextLayout = { r ->
+            if ((r.didOverflowWidth || r.didOverflowHeight) && size > 7f) size -= 0.5f else ready = true
         },
     )
 }

@@ -704,6 +704,7 @@ fun SeriesDetailScreen() {
     var refresh by remember { mutableIntStateOf(0) }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { refresh++ }
     val first = remember { FocusRequester() }
+    val touchDevice = remember { com.extv.player.data.TvCast.isTouchDevice(context) }
 
     Box(Modifier.fillMaxSize()) {
         Backdrop(detail.value?.series?.cover ?: initial.cover)
@@ -867,6 +868,8 @@ fun SeriesDetailScreen() {
                                 if (pos > 0) Text("Reprendre à ${formatDuration(pos)}", color = C.Accent, fontSize = 12.sp)
                                 else ep.plot?.let { TileText(it, color = C.TextDim, fontSize = 12.sp) }
                             }
+                            // Épisode hors connexion : téléphone et tablette seulement.
+                            if (touchDevice) OfflineEpisodeButton(series, ep)
                         }
                     }
                 }

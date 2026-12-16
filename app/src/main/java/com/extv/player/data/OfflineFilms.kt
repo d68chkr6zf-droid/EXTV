@@ -15,7 +15,7 @@ import java.io.File
 import kotlin.concurrent.thread
 
 /**
- * Films hors connexion (téléphone / tablette seulement) : jusqu'à [MAX] films enregistrés dans le dossier
+ * Films et épisodes hors connexion (téléphone / tablette seulement) : jusqu'à [MAX] vidéos au total enregistrées dans le dossier
  * privé de l'appli, lisibles sans Internet depuis l'écran « Hors connexion ».
  *
  * Le téléchargement passe par le gestionnaire de téléchargements d'Android : il continue appli fermée,
@@ -30,6 +30,7 @@ object OfflineFilms {
     private const val MIN_FREE_BYTES = 4L * 1024 * 1024 * 1024
 
     data class Entry(
+        /** Film : son identifiant ; épisode : « ep » + identifiant (les deux catalogues peuvent se recouper). */
         val id: String,
         val name: String,
         val url: String,
@@ -39,10 +40,14 @@ object OfflineFilms {
         val plot: String?,
         /** 0 : en attente de son tour (un téléchargement à la fois). */
         val downloadId: Long,
+        /** Position de reprise partagée avec la version en ligne (« movie:… » ou « ep:… »). */
+        val resumeKey: String = "movie:$id",
+        val isEpisode: Boolean = false,
     ) {
         fun toJson() = JSONObject()
             .put("id", id).put("name", name).put("url", url).put("ext", ext)
             .put("year", year).put("duration", duration).put("plot", plot).put("dl", downloadId)
+            .put("rk", resumeKey).put("ep", isEpisode)
 
         companion object {
             fun fromJson(o: JSONObject) = Entry(
@@ -54,6 +59,8 @@ object OfflineFilms {
                 duration = o.optString("duration").takeIf { it.isNotBlank() && it != "null" },
                 plot = o.optString("plot").takeIf { it.isNotBlank() && it != "null" },
                 downloadId = o.optLong("dl", 0L),
+                resumeKey = o.optString("rk").takeIf { it.isNotBlank() } ?: "movie:${o.getString("id")}",
+                isEpisode = o.optBoolean("ep", false),
             )
         }
     }
@@ -101,23 +108,50 @@ object OfflineFilms {
     /** Taille occupée par les films déjà enregistrés (ou en cours). */
     fun usedBytes(context: Context): Long = entries(context).sumOf { e -> file(context, e)?.takeIf { it.exists() }?.length() ?: 0L }
 
+    fun episodeKey(ep: Episode) = "ep${ep.id}"
+
+    /** Ajoute le film ; null si c'est parti, sinon le message à afficher. */
+    fun add(context: Context, movie: Movie): String? = add(
+        context,
+        Entry(movie.id, movie.name, movie.streamUrl, extOf(movie.streamUrl), movie.year, movie.duration, movie.plot, 0L),
+        movie.poster,
+    )
+
+    /** Ajoute l'épisode (même limite de [MAX] vidéos que les films). */
+    fun add(context: Context, series: Series, ep: Episode): String? = add(
+        context,
+        Entry(
+            episodeKey(ep),
+            "${series.name} · S${ep.season}E${ep.episode}",
+            ep.streamUrl,
+            extOf(ep.streamUrl),
+            "Saison ${ep.season} · épisode ${ep.episode}",
+            ep.title.takeIf { it.isNotBlank() },
+            ep.plot,
+            0L,
+            resumeKey = "ep:${ep.id}",
+            isEpisode = true,
+        ),
+        series.cover ?: ep.image,
+    )
+
+    private fun extOf(url: String) = url.substringAfterLast('.', "mp4").substringBefore('?').lowercase()
+        .takeIf { it.length in 2..4 && it.all(Char::isLetterOrDigit) } ?: "mp4"
+
     /**
-     * Ajoute le film à la liste et lance (ou met en attente) son téléchargement.
+     * Ajoute la vidéo à la liste et lance (ou met en attente) son téléchargement.
      * Renvoie null si c'est parti, sinon le message à afficher.
      */
-    fun add(context: Context, movie: Movie): String? {
+    private fun add(context: Context, e: Entry, poster: String?): String? {
         val list = entries(context)
-        if (list.any { it.id == movie.id }) return null
-        if (list.size >= MAX) return "Déjà $MAX films hors connexion : supprimez-en un pour en ajouter un autre."
+        if (list.any { it.id == e.id }) return null
+        if (list.size >= MAX) return "Déjà $MAX vidéos hors connexion : supprimez-en une pour en ajouter une autre."
         if (dir(context) == null) return "Stockage indisponible sur cet appareil."
         if (freeBytes(context) < MIN_FREE_BYTES) {
             return "Pas assez de place : il faut au moins 4 Go libres (il reste ${formatBytes(freeBytes(context))})."
         }
-        val ext = movie.streamUrl.substringAfterLast('.', "mp4").substringBefore('?').lowercase()
-            .takeIf { it.length in 2..4 && it.all(Char::isLetterOrDigit) } ?: "mp4"
-        val e = Entry(movie.id, movie.name, movie.streamUrl, ext, movie.year, movie.duration, movie.plot, 0L)
         save(context, list + e)
-        movie.poster?.takeIf { it.startsWith("http") }?.let { savePoster(context, movie.id, it) }
+        poster?.takeIf { it.startsWith("http") }?.let { savePoster(context, e.id, it) }
         pump(context)
         return null
     }
@@ -214,7 +248,7 @@ object OfflineFilms {
             val request = DownloadManager.Request(Uri.parse(SafeDns.urlForSystemResolver(next.url)))
                 .addRequestHeader("User-Agent", App.instance.store.userAgent)
                 .setTitle(next.name)
-                .setDescription("EXTV · film hors connexion")
+                .setDescription(if (next.isEpisode) "EXTV · épisode hors connexion" else "EXTV · film hors connexion")
                 .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
                 .setDestinationInExternalFilesDir(context, Environment.DIRECTORY_MOVIES, fileName(next))
                 .setAllowedOverMetered(false)
