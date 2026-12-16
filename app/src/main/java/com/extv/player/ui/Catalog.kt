@@ -285,22 +285,52 @@ private object SavedTop {
 
 private val topScope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + Dispatchers.Default)
 
+/**
+ * Augmente chaque fois qu'un Top recalculé en arrière-plan diffère de celui affiché : l'accueil Films / Séries
+ * le surveille et réaffiche le nouveau Top (avant : le Top restait celui de l'ouverture de l'appli tant que
+ * la box ne la fermait pas, parfois plusieurs jours, et un film qui arrive au cinéma n'y apparaissait pas).
+ */
+val topVersion = kotlinx.coroutines.flow.MutableStateFlow(0)
+
+/** Dernier recalcul réussi, par profil et par type ; recalculé au plus toutes les 30 min. */
+private val topComputedAt = java.util.concurrent.ConcurrentHashMap<String, Long>()
+private val topRunning = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+private const val TOP_RECOMPUTE_MS = 30L * 60 * 1000
+
 private suspend fun <T> fastTop(
     type: ContentType,
     idOf: (T) -> String,
     all: suspend () -> List<T>,
     compute: suspend () -> List<Pair<Int, T>>,
 ): List<Pair<Int, T>> {
+    val key = "${App.instance.store.activeProfileId}/${type.name}"
     val saved = SavedTop.load(type)
     if (saved != null) {
         val byId = all().associateBy(idOf)
         val list = saved.mapNotNull { byId[it] }
         if (list.isNotEmpty()) {
-            topScope.launch { runCatching { compute() }.getOrNull()?.let { r -> SavedTop.save(type, r.map { idOf(it.second) }) } }
+            val age = System.currentTimeMillis() - (topComputedAt[key] ?: 0L)
+            if (age > TOP_RECOMPUTE_MS && topRunning.add(key)) {
+                topScope.launch {
+                    try {
+                        runCatching { compute() }.getOrNull()?.takeIf { it.isNotEmpty() }?.let { r ->
+                            val ids = r.map { idOf(it.second) }
+                            SavedTop.save(type, ids)
+                            topComputedAt[key] = System.currentTimeMillis()
+                            if (ids != saved) topVersion.value++
+                        }
+                    } finally {
+                        topRunning.remove(key)
+                    }
+                }
+            }
             return list.mapIndexed { i, item -> (i + 1) to item }
         }
     }
-    return compute().also { r -> SavedTop.save(type, r.map { idOf(it.second) }) }
+    return compute().also { r ->
+        SavedTop.save(type, r.map { idOf(it.second) })
+        topComputedAt[key] = System.currentTimeMillis()
+    }
 }
 
 suspend fun IptvRepository.top10Movies(): List<Pair<Int, Movie>> = fastTop(ContentType.MOVIE, { it.id }, { moviesIn(Category.ALL) }) { top10MoviesNow() }
