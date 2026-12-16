@@ -330,13 +330,13 @@ fun HomeScreen(onNavigate: (String) -> Unit, onSwitchProfile: () -> Unit) {
         MainTile("Séries", R.drawable.ic_series, C.SeriesGradient, statusText(ContentType.SERIES, "séries"), m,
             loading = isLoading(ContentType.SERIES), onRefresh = { load(ContentType.SERIES, true) }) { onNavigate(Routes.SERIES) }
     }
-    val touchDevice = remember { com.extv.player.data.TvCast.isTouchDevice(context) }
+    // Tuile hors connexion : téléphone / tablette, ou box avec un stockage de 128 Go ou plus (ou des vidéos déjà enregistrées).
+    val offlineTile = remember { com.extv.player.data.OfflineFilms.availableHere(context) }
     val smallTiles: @Composable (Modifier) -> Unit = { m ->
         SmallTile("Favoris\nTV en direct", R.drawable.ic_fav_tv, m) { onNavigate(Routes.FAV_TV) }
         SmallTile("Favoris\nFilms & Séries", R.drawable.ic_fav_vod, m) { onNavigate(Routes.FAV_VOD) }
         SmallTile("Replay", R.drawable.ic_replay, m) { onNavigate(Routes.REPLAY) }
-        // Films enregistrés sur le téléphone / la tablette (pas sur les box TV).
-        if (touchDevice) SmallTile("Films & séries\nhors connexion", R.drawable.ic_offline, m) { onNavigate(Routes.OFFLINE) }
+        if (offlineTile) SmallTile("Films & séries\nhors connexion", R.drawable.ic_offline, m) { onNavigate(Routes.OFFLINE) }
     }
     // --- Sauvegarde / réintégration des favoris sur le boîtier ---
     val toast = rememberToast()

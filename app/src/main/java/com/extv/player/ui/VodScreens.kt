@@ -634,7 +634,7 @@ fun MovieDetailScreen() {
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { position = app.store.position(resumeKey) }
     val first = remember { FocusRequester() }
     LaunchedEffect(Unit) { runCatching { first.requestFocus() } }
-    val touchDevice = remember { com.extv.player.data.TvCast.isTouchDevice(context) }
+    val offline = true // hors connexion proposé partout (sur box, le choix du stockage vérifie les 128 Go)
 
     fun play(startAt: Long?) = PlayQueue.start(
         context,
@@ -666,8 +666,8 @@ fun MovieDetailScreen() {
                 ActionButton(if (fav) "★" else "☆") { fav = app.store.toggleFavorite(movie.toFavorite()) }
                 movie.trailer.validTrailer()?.let { t -> ActionButton("Bande-annonce") { openTrailer(context, t) } }
             }
-            // Films hors connexion : téléphone et tablette seulement.
-            if (touchDevice) Row(Modifier.padding(bottom = 18.dp)) { OfflineFilmButton(movie) }
+            // Films hors connexion : téléphone, tablette, et box (stockage de 128 Go ou plus, choisi au premier téléchargement).
+            if (offline) Row(Modifier.padding(bottom = 18.dp)) { OfflineFilmButton(movie) }
             movie.plot?.let { Text(it, fontSize = 16.sp, lineHeight = 24.sp, color = Color(0xFFDCD5CB)) }
             movie.director?.let { Text("Réalisation : $it", color = C.TextDim, modifier = Modifier.padding(top = 16.dp)) }
             movie.cast?.let { Text("Avec : $it", color = C.TextDim, modifier = Modifier.padding(top = 4.dp)) }
@@ -704,7 +704,7 @@ fun SeriesDetailScreen() {
     var refresh by remember { mutableIntStateOf(0) }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { refresh++ }
     val first = remember { FocusRequester() }
-    val touchDevice = remember { com.extv.player.data.TvCast.isTouchDevice(context) }
+    val offline = true // hors connexion proposé partout (sur box, le choix du stockage vérifie les 128 Go)
 
     Box(Modifier.fillMaxSize()) {
         Backdrop(detail.value?.series?.cover ?: initial.cover)
@@ -838,10 +838,11 @@ fun SeriesDetailScreen() {
                 itemsIndexed(episodes, key = { _, ep -> ep.id }) { i, ep ->
                     val resumeKey = "ep:${ep.id}"
                     val pos = remember(refresh, resumeKey) { app.store.position(resumeKey) }
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     FocusTile(
                         onClick = { playEpisode(ep) },
                         focusRequester = epFocus.getOrNull(i),
-                        modifier = Modifier.fillMaxWidth().onPreviewKeyEvent { e ->
+                        modifier = Modifier.weight(1f).onPreviewKeyEvent { e ->
                             if (e.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                             when (e.key) {
                                 Key.DirectionDown -> moveEpisode(i, down = true)
@@ -868,9 +869,10 @@ fun SeriesDetailScreen() {
                                 if (pos > 0) Text("Reprendre à ${formatDuration(pos)}", color = C.Accent, fontSize = 12.sp)
                                 else ep.plot?.let { TileText(it, color = C.TextDim, fontSize = 12.sp) }
                             }
-                            // Épisode hors connexion : téléphone et tablette seulement.
-                            if (touchDevice) OfflineEpisodeButton(series, ep)
                         }
+                    }
+                    // Épisode hors connexion, à droite de la tuile (accessible avec la flèche Droite sur box).
+                    if (offline) OfflineEpisodeButton(series, ep)
                     }
                 }
             }

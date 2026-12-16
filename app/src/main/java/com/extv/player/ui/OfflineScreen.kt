@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -77,8 +78,8 @@ private fun rememberOfflineTick(): Int {
 }
 
 /**
- * Bouton « Télécharger » de la fiche film, sur téléphone et tablette seulement (pas sur les box TV).
- * Affiche l'avancement, puis « Supprimer du téléphone » une fois le film enregistré.
+ * Bouton « Télécharger » de la fiche film (téléphone, tablette, et box avec un stockage de 128 Go ou plus).
+ * Affiche l'avancement, puis « Supprimer » une fois le film enregistré.
  */
 @Composable
 fun OfflineFilmButton(movie: Movie) {
@@ -88,15 +89,20 @@ fun OfflineFilmButton(movie: Movie) {
     var confirmDelete by remember { mutableStateOf(false) }
     val entry = remember(tick) { OfflineFilms.entry(context, movie.id) }
     val status = remember(tick) { entry?.let { OfflineFilms.status(context, it) } }
+    var pickStorage by remember { mutableStateOf(false) }
+    fun start() {
+        val error = OfflineFilms.add(context, movie)
+        toast(error ?: "Téléchargement lancé. Retrouvez le film dans « Films & séries hors connexion ».")
+    }
+    if (pickStorage) StoragePickerDialog(onDismiss = { pickStorage = false }) { pickStorage = false; start() }
     when {
         entry == null -> ActionButton("⬇  Télécharger") {
-            val error = OfflineFilms.add(context, movie)
-            toast(error ?: "Téléchargement lancé (Wi-Fi). Retrouvez le film dans « Films & séries hors connexion ».")
+            if (OfflineFilms.needsStorageChoice(context)) pickStorage = true else start()
         }
         status?.state == OfflineFilms.State.DONE -> ActionButton(if (confirmDelete) "Confirmer la suppression" else "✓ Téléchargé · Supprimer") {
             if (confirmDelete) {
                 OfflineFilms.remove(context, movie.id)
-                toast("Film supprimé du téléphone")
+                toast("Film supprimé")
                 confirmDelete = false
             } else confirmDelete = true
         }
@@ -131,9 +137,24 @@ fun OfflineScreen() {
             fontSize = 14.sp,
             modifier = Modifier.padding(bottom = 12.dp),
         )
+        // Box : stockage choisi (clé USB, disque…) et bouton pour en changer.
+        if (!OfflineFilms.isTouch(context)) {
+            var pick by remember { mutableStateOf(false) }
+            val target = remember(tick / 5, pick) { OfflineFilms.target(context) }
+            if (pick) StoragePickerDialog(onDismiss = { pick = false }) { pick = false }
+            Row(Modifier.padding(bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    target?.let { "Stockage : ${it.label}" } ?: "Aucun stockage choisi (128 Go minimum)",
+                    color = if (target == null) C.Accent else C.Text,
+                    fontSize = 14.sp,
+                    modifier = Modifier.padding(end = 12.dp),
+                )
+                ActionButton(if (target == null) "🔍  Chercher un stockage" else "Changer") { pick = true }
+            }
+        }
         if (entries.isEmpty()) {
             Text(
-                "Aucune vidéo enregistrée.\n\nOuvrez la fiche d'un film et appuyez sur « ⬇ Télécharger », ou sur ⬇ à droite d'un épisode de série (Wi-Fi). " +
+                "Aucune vidéo enregistrée.\n\nOuvrez la fiche d'un film et appuyez sur « ⬇ Télécharger », ou sur ⬇ à droite d'un épisode de série. " +
                     "Jusqu'à ${OfflineFilms.MAX} films ou épisodes, à regarder ensuite sans Internet, en avion ou en voiture.\n\n" +
                     "Une seule vidéo se télécharge à la fois : pendant ce temps, la TV en direct peut être refusée sur votre abonnement.",
                 color = C.Text,
@@ -145,6 +166,17 @@ fun OfflineScreen() {
         LazyColumn(verticalArrangement = Arrangement.spacedBy(12.dp)) {
             items(entries, key = { it.id }) { e ->
                 val status = remember(tick, e.id) { OfflineFilms.status(context, e) }
+                // Vitesse moyenne sur ~10 s (octets reçus entre deux relevés), et temps restant.
+                val samples = remember(e.id) { ArrayDeque<Pair<Long, Long>>() }
+                val speed = remember(tick, e.id) {
+                    if (status.state != OfflineFilms.State.RUNNING) { samples.clear(); 0L } else {
+                        val now = System.currentTimeMillis()
+                        samples.addLast(now to status.done)
+                        while (samples.size > 11) samples.removeFirst()
+                        val (t0, b0) = samples.first()
+                        if (now - t0 >= 2000) (status.done - b0) * 1000 / (now - t0) else 0L
+                    }
+                }
                 Row(
                     Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(C.Surface2).padding(10.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -166,7 +198,9 @@ fun OfflineScreen() {
                                 App.instance.store.position(e.resumeKey).takeIf { it > 0 }?.let { " · arrêté à ${formatDuration(it)}" }.orEmpty()
                             OfflineFilms.State.WAITING -> "En attente (une vidéo à la fois)"
                             OfflineFilms.State.RUNNING -> "Téléchargement ${(status.fraction * 100).toInt()} %" +
-                                (if (status.total > 0) " · ${OfflineFilms.formatBytes(status.done)} / ${OfflineFilms.formatBytes(status.total)}" else "")
+                                (if (status.total > 0) " · ${OfflineFilms.formatBytes(status.done)} / ${OfflineFilms.formatBytes(status.total)}" else "") +
+                                (if (speed > 0) " · ${OfflineFilms.formatBytes(speed)}/s (${speed * 8 / 1_000_000} Mbit/s)" else "") +
+                                (if (speed > 0 && status.total > status.done) " · reste ${formatDuration((status.total - status.done) * 1000 / speed)}" else "")
                             else -> status.message ?: "En pause"
                         }
                         Text(line, color = if (status.state == OfflineFilms.State.FAILED) C.Error else C.TextDim, fontSize = 13.sp, modifier = Modifier.padding(top = 4.dp))
@@ -215,6 +249,13 @@ fun OfflineEpisodeButton(series: com.extv.player.data.Series, ep: com.extv.playe
         }
     }
     var confirm by remember { mutableStateOf(false) }
+    var pickStorage by remember { mutableStateOf(false) }
+    fun start() {
+        val error = OfflineFilms.add(context, series, ep)
+        toast(error ?: "Téléchargement de l'épisode lancé")
+        tick++
+    }
+    if (pickStorage) StoragePickerDialog(onDismiss = { pickStorage = false }) { pickStorage = false; start() }
     val label = when {
         confirm -> "Supprimer ?"
         entry == null -> "⬇"
@@ -223,33 +264,84 @@ fun OfflineEpisodeButton(series: com.extv.player.data.Series, ep: com.extv.playe
         status?.state == OfflineFilms.State.WAITING -> "⏳"
         else -> "${((status?.fraction ?: 0f) * 100).toInt()}%"
     }
-    androidx.compose.foundation.layout.Box(
-        Modifier.padding(start = 8.dp).clip(RoundedCornerShape(18.dp))
-            .background(if (status?.state == OfflineFilms.State.DONE) C.Accent else C.Surface2)
-            .clickable {
-                when {
-                    entry == null -> {
-                        val error = OfflineFilms.add(context, series, ep)
-                        toast(error ?: "Téléchargement de l'épisode lancé (Wi-Fi)")
-                    }
-                    status?.state == OfflineFilms.State.FAILED -> OfflineFilms.retry(context, key)
-                    confirm -> {
-                        OfflineFilms.remove(context, key)
-                        toast("Épisode retiré du téléphone")
-                        confirm = false
-                    }
-                    else -> confirm = true
+    val done = status?.state == OfflineFilms.State.DONE && !confirm
+    // FocusTile : appui au doigt et touche OK de la télécommande (box).
+    FocusTile(
+        onClick = {
+            when {
+                entry == null -> if (OfflineFilms.needsStorageChoice(context)) pickStorage = true else start()
+                status?.state == OfflineFilms.State.FAILED -> OfflineFilms.retry(context, key)
+                confirm -> {
+                    OfflineFilms.remove(context, key)
+                    toast("Épisode supprimé")
+                    confirm = false
                 }
-                tick++
+                else -> confirm = true
             }
-            .padding(horizontal = 12.dp, vertical = 8.dp),
+            tick++
+        },
+        modifier = Modifier.padding(start = 8.dp),
+        shape = RoundedCornerShape(18.dp),
+        normalColor = if (done) C.Accent else C.Surface2,
+        focusedColor = if (done) androidx.compose.ui.graphics.Color(0xFFFFD27A) else C.SurfaceFocus,
+        focusScale = 1.1f,
     ) {
         Text(
             label,
-            color = if (status?.state == OfflineFilms.State.DONE && !confirm) androidx.compose.ui.graphics.Color.Black else C.Text,
+            Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+            color = if (done) androidx.compose.ui.graphics.Color.Black else C.Text,
             fontWeight = FontWeight.Bold,
             fontSize = 13.sp,
         )
     }
 }
 
+/**
+ * Choix du stockage sur box : liste des stockages trouvés (mémoire interne, clés USB, disques). Seuls ceux
+ * d'au moins 128 Go sont choisissables ; « Rechercher à nouveau » après avoir branché une clé ou un disque.
+ */
+@Composable
+fun StoragePickerDialog(onDismiss: () -> Unit, onChosen: () -> Unit) {
+    val context = LocalContext.current
+    var search by remember { mutableIntStateOf(0) }
+    val volumes = remember(search) { OfflineFilms.volumes(context) }
+    val firstFocus = remember { androidx.compose.ui.focus.FocusRequester() }
+    LaunchedEffect(search) { runCatching { firstFocus.requestFocus() } }
+    androidx.compose.ui.window.Dialog(onDismissRequest = onDismiss) {
+        Column(
+            Modifier.clip(RoundedCornerShape(16.dp)).background(C.Surface).padding(24.dp).widthIn(max = 520.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Text("Où enregistrer les films ?", fontSize = 20.sp, fontWeight = FontWeight.Bold)
+            Text(
+                "Sur une box, il faut un stockage d'au moins 128 Go : la mémoire de la box, une clé USB ou un disque dur branché.",
+                color = C.TextDim,
+                fontSize = 14.sp,
+            )
+            var focusGiven = false
+            volumes.forEach { v ->
+                val text = "${v.label} · ${OfflineFilms.formatBytes(v.free)} libres sur ${OfflineFilms.formatBytes(v.total)}"
+                if (v.eligible) {
+                    val fr = if (!focusGiven) firstFocus.also { focusGiven = true } else null
+                    ActionButton("💾  $text", focusRequester = fr, primary = true) {
+                        OfflineFilms.choose(context, v)
+                        onChosen()
+                    }
+                } else {
+                    Text("$text · trop petit (moins de 128 Go)", color = C.TextDim, fontSize = 14.sp, modifier = Modifier.padding(vertical = 6.dp))
+                }
+            }
+            if (volumes.none { it.eligible }) {
+                Text(
+                    "Aucun stockage de 128 Go ou plus trouvé. Branchez une clé USB ou un disque dur, puis « Rechercher à nouveau ».",
+                    color = C.Accent,
+                    fontSize = 14.sp,
+                )
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                ActionButton("🔍  Rechercher à nouveau", focusRequester = if (volumes.none { it.eligible }) firstFocus else null) { search++ }
+                ActionButton("Annuler") { onDismiss() }
+            }
+        }
+    }
+}

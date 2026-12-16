@@ -20,11 +20,17 @@ import kotlin.concurrent.thread
  *
  * Le téléchargement passe par le gestionnaire de téléchargements d'Android : il continue appli fermée,
  * reprend tout seul après une coupure et s'affiche dans les notifications. Wi-Fi seulement (un film pèse
- * 1 à 4 Go). Un seul film à la fois : l'abonnement Xtream n'accepte qu'une connexion, les suivants
+ * 1 à 4 Go ; Ethernet accepté sur les box). Un seul film à la fois : l'abonnement Xtream n'accepte qu'une connexion, les suivants
  * attendent leur tour. Les fichiers sont effacés avec l'appli (dossier Android/data/com.extv.player).
+ *
+ * Box Android TV : possible seulement sur un stockage d'au moins 128 Go (mémoire interne, clé USB ou
+ * disque branché), choisi par l'abonné parmi ceux trouvés (voir [volumes]).
  */
 object OfflineFilms {
     const val MAX = 6
+
+    /** Le gestionnaire de téléchargements a refusé la destination (stockage non accepté). */
+    private const val ENQUEUE_FAILED = -1L
 
     /** Espace libre demandé avant de lancer un film (un film HD dépasse rarement 4 Go). */
     private const val MIN_FREE_BYTES = 4L * 1024 * 1024 * 1024
@@ -43,11 +49,13 @@ object OfflineFilms {
         /** Position de reprise partagée avec la version en ligne (« movie:… » ou « ep:… »). */
         val resumeKey: String = "movie:$id",
         val isEpisode: Boolean = false,
+        /** Dossier où le fichier est enregistré (null : mémoire interne, versions 1.0.289 à 1.0.291). */
+        val dir: String? = null,
     ) {
         fun toJson() = JSONObject()
             .put("id", id).put("name", name).put("url", url).put("ext", ext)
             .put("year", year).put("duration", duration).put("plot", plot).put("dl", downloadId)
-            .put("rk", resumeKey).put("ep", isEpisode)
+            .put("rk", resumeKey).put("ep", isEpisode).put("dir", dir)
 
         companion object {
             fun fromJson(o: JSONObject) = Entry(
@@ -61,6 +69,7 @@ object OfflineFilms {
                 downloadId = o.optLong("dl", 0L),
                 resumeKey = o.optString("rk").takeIf { it.isNotBlank() } ?: "movie:${o.getString("id")}",
                 isEpisode = o.optBoolean("ep", false),
+                dir = o.optString("dir").takeIf { it.isNotBlank() && it != "null" },
             )
         }
     }
@@ -91,17 +100,69 @@ object OfflineFilms {
 
     fun entry(context: Context, id: String): Entry? = entries(context).find { it.id == id }
 
-    private fun dir(context: Context): File? = context.getExternalFilesDir(Environment.DIRECTORY_MOVIES)
+    private fun primaryDir(context: Context): File? = context.getExternalFilesDir(Environment.DIRECTORY_MOVIES)
+
+    // --- Stockages ------------------------------------------------------------------------------
+
+    /** Taille minimale d'un stockage sur box : « 128 Go » annoncés font environ 115 à 125 Go une fois formatés. */
+    private const val BOX_MIN_TOTAL_BYTES = 100_000_000_000L
+
+    data class Volume(val dir: File, val label: String, val total: Long, val free: Long, val eligible: Boolean)
+
+    fun isTouch(context: Context) = TvCast.isTouchDevice(context)
+
+    /**
+     * Stockages trouvés sur l'appareil (mémoire interne, carte SD, clés USB et disques branchés), dans le
+     * dossier propre à l'appli sur chacun : aucune autorisation demandée.
+     */
+    fun volumes(context: Context): List<Volume> {
+        val dirs = runCatching { context.getExternalFilesDirs(Environment.DIRECTORY_MOVIES).toList() }.getOrDefault(emptyList())
+        val touch = isTouch(context)
+        return dirs.mapIndexedNotNull { i, d ->
+            if (d == null) return@mapIndexedNotNull null
+            runCatching {
+                d.mkdirs()
+                val st = StatFs(d.path)
+                val removable = runCatching { Environment.isExternalStorageRemovable(d) }.getOrDefault(i > 0)
+                val description = if (android.os.Build.VERSION.SDK_INT >= 24) runCatching {
+                    (context.getSystemService(Context.STORAGE_SERVICE) as android.os.storage.StorageManager)
+                        .getStorageVolume(d)?.getDescription(context)
+                }.getOrNull() else null
+                val label = description?.takeIf { it.isNotBlank() }
+                    ?: if (i == 0 && !removable) "Mémoire interne" else "Clé USB / disque ${if (dirs.size > 2) i else ""}".trim()
+                Volume(d, label, st.totalBytes, st.availableBytes, touch || st.totalBytes >= BOX_MIN_TOTAL_BYTES)
+            }.getOrNull()
+        }
+    }
+
+    /** Stockage choisi sur box (null : pas encore choisi, débranché ou trop petit). Téléphone : mémoire interne. */
+    fun target(context: Context): Volume? {
+        val all = volumes(context)
+        if (isTouch(context)) return all.firstOrNull()
+        val chosen = prefs(context).getString("box_dir", null) ?: return null
+        return all.find { it.dir.path == chosen && it.eligible }
+    }
+
+    fun choose(context: Context, v: Volume) {
+        prefs(context).edit().putString("box_dir", v.dir.path).apply()
+    }
+
+    /** Box sans stockage choisi : il faut d'abord proposer la liste des stockages. */
+    fun needsStorageChoice(context: Context) = !isTouch(context) && target(context) == null
+
+    /** Tuile d'accueil : toujours sur téléphone / tablette ; sur box s'il y a un stockage assez grand ou des vidéos. */
+    fun availableHere(context: Context) =
+        isTouch(context) || volumes(context).any { it.eligible } || entries(context).isNotEmpty()
 
     private fun fileName(e: Entry) = "film_${e.id.filter { it.isLetterOrDigit() }}.${e.ext}"
 
-    fun file(context: Context, e: Entry): File? = dir(context)?.let { File(it, fileName(e)) }
+    fun file(context: Context, e: Entry): File? = (e.dir?.let(::File) ?: primaryDir(context))?.let { File(it, fileName(e)) }
 
     fun posterFile(context: Context, id: String): File = File(File(context.filesDir, "offline_posters"), "${id.filter { it.isLetterOrDigit() }}.jpg")
 
-    /** Espace libre là où les films sont enregistrés. */
+    /** Espace libre là où les prochains films seront enregistrés. */
     fun freeBytes(context: Context): Long = runCatching {
-        val d = dir(context) ?: return 0L
+        val d = target(context)?.dir ?: primaryDir(context) ?: return 0L
         StatFs(d.path).availableBytes
     }.getOrDefault(0L)
 
@@ -146,11 +207,12 @@ object OfflineFilms {
         val list = entries(context)
         if (list.any { it.id == e.id }) return null
         if (list.size >= MAX) return "Déjà $MAX vidéos hors connexion : supprimez-en une pour en ajouter une autre."
-        if (dir(context) == null) return "Stockage indisponible sur cet appareil."
-        if (freeBytes(context) < MIN_FREE_BYTES) {
-            return "Pas assez de place : il faut au moins 4 Go libres (il reste ${formatBytes(freeBytes(context))})."
+        val target = target(context) ?: return if (isTouch(context)) "Stockage indisponible sur cet appareil."
+        else "Choisissez d'abord un stockage d'au moins 128 Go."
+        if (target.free < MIN_FREE_BYTES) {
+            return "Pas assez de place : il faut au moins 4 Go libres (il reste ${formatBytes(target.free)})."
         }
-        save(context, list + e)
+        save(context, list + e.copy(dir = target.dir.path))
         poster?.takeIf { it.startsWith("http") }?.let { savePoster(context, e.id, it) }
         pump(context)
         return null
@@ -192,6 +254,7 @@ object OfflineFilms {
     }
 
     fun status(context: Context, e: Entry): Status {
+        if (e.downloadId == ENQUEUE_FAILED) return Status(State.FAILED, 0, 0, "Échec : ce stockage refuse l'enregistrement")
         if (e.downloadId <= 0) return Status(State.WAITING, 0, 0)
         val c = runCatching { dm(context).query(DownloadManager.Query().setFilterById(e.downloadId)) }.getOrNull()
             ?: return Status(State.FAILED, 0, 0, "Téléchargement introuvable")
@@ -242,7 +305,7 @@ object OfflineFilms {
         val list = entries(context)
         val busy = list.any { it.downloadId > 0 && status(context, it).state in setOf(State.RUNNING, State.PAUSED) }
         if (busy) return
-        val next = list.firstOrNull { it.downloadId <= 0 } ?: return
+        val next = list.firstOrNull { it.downloadId == 0L } ?: return
         val id = runCatching {
             file(context, next)?.delete()
             val request = DownloadManager.Request(Uri.parse(SafeDns.urlForSystemResolver(next.url)))
@@ -250,11 +313,19 @@ object OfflineFilms {
                 .setTitle(next.name)
                 .setDescription(if (next.isEpisode) "EXTV · épisode hors connexion" else "EXTV · film hors connexion")
                 .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
-                .setDestinationInExternalFilesDir(context, Environment.DIRECTORY_MOVIES, fileName(next))
+                .apply {
+                    val primary = primaryDir(context)
+                    if (next.dir == null || next.dir == primary?.path) {
+                        setDestinationInExternalFilesDir(context, Environment.DIRECTORY_MOVIES, fileName(next))
+                    } else {
+                        // Clé USB / disque de la box : dossier de l'appli sur ce stockage.
+                        setDestinationUri(Uri.fromFile(File(next.dir, fileName(next))))
+                    }
+                }
                 .setAllowedOverMetered(false)
                 .setAllowedOverRoaming(false)
             dm(context).enqueue(request)
-        }.getOrNull() ?: return
+        }.getOrNull() ?: ENQUEUE_FAILED
         save(context, list.map { if (it.id == next.id) it.copy(downloadId = id) else it })
     }
 
