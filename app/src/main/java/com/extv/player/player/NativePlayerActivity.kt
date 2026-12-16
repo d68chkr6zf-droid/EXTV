@@ -153,7 +153,8 @@ class NativePlayerActivity : ComponentActivity() {
         add(Control("play", if (isPlaying) "⏸" else "▶", 72) { togglePause() })
         if (!live) add(Control("fwd", "⏩", 52) { seekBy(10_000) })
         if (items.size > 1) add(Control("next", "⏭", 52) { zap(1) })
-        if (touchDevice) add(Control("tv", "📺", 52) { openSendToTv() })
+        // Film hors connexion : fichier du téléphone, la TV ne peut pas le lire.
+        if (touchDevice && items.getOrNull(index)?.url?.startsWith("file:") != true) add(Control("tv", "📺", 52) { openSendToTv() })
         add(Control("info", "i", 52) { openOptions() })
     }
 
@@ -573,7 +574,8 @@ class NativePlayerActivity : ComponentActivity() {
 
         return ExoPlayer.Builder(this, renderers)
             .setLoadControl(loadControl)
-            .setMediaSourceFactory(DefaultMediaSourceFactory(http))
+            // DefaultDataSource : réseau par OkHttp, et fichiers locaux (films hors connexion).
+            .setMediaSourceFactory(DefaultMediaSourceFactory(androidx.media3.datasource.DefaultDataSource.Factory(this, http)))
             .build()
             .apply {
                 // Français par défaut pour l'audio.

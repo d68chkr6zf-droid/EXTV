@@ -38,6 +38,7 @@ object Routes {
     const val SEARCH = "search"
     const val SETTINGS = "settings"
     const val LOCKED_CATEGORIES = "lockedCategories"
+    const val OFFLINE = "offline"
 }
 
 private fun NavHostController.resetTo(route: String) = navigate(route) {
@@ -100,5 +101,6 @@ fun AppNav() {
             )
         }
         composable(Routes.LOCKED_CATEGORIES) { LockedCategoriesScreen() }
+        composable(Routes.OFFLINE) { OfflineScreen() }
     }
 }
