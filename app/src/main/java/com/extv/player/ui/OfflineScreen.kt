@@ -2,6 +2,7 @@ package com.extv.player.ui
 
 import android.net.Uri
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -45,7 +46,16 @@ fun playOffline(context: android.content.Context, e: OfflineFilms.Entry, fromSta
     val f = OfflineFilms.file(context, e) ?: return
     PlayQueue.start(
         context,
-        listOf(PlayItem(Uri.fromFile(f).toString(), e.name, "movie:${e.id}", if (fromStart) 0L else null, ContentType.MOVIE, e.id)),
+        listOf(
+            PlayItem(
+                Uri.fromFile(f).toString(),
+                if (e.isEpisode && e.duration != null) "${e.name} · ${e.duration}" else e.name,
+                e.resumeKey,
+                if (fromStart) 0L else null,
+                if (e.isEpisode) null else ContentType.MOVIE,
+                if (e.isEpisode) null else e.id,
+            ),
+        ),
         0,
         live = false,
     )
@@ -81,7 +91,7 @@ fun OfflineFilmButton(movie: Movie) {
     when {
         entry == null -> ActionButton("⬇  Télécharger") {
             val error = OfflineFilms.add(context, movie)
-            toast(error ?: "Téléchargement lancé (Wi-Fi). Retrouvez le film dans « Hors connexion ».")
+            toast(error ?: "Téléchargement lancé (Wi-Fi). Retrouvez le film dans « Films & séries hors connexion ».")
         }
         status?.state == OfflineFilms.State.DONE -> ActionButton(if (confirmDelete) "Confirmer la suppression" else "✓ Téléchargé · Supprimer") {
             if (confirmDelete) {
@@ -113,9 +123,9 @@ fun OfflineScreen() {
     var confirmDelete by remember { mutableStateOf<String?>(null) }
 
     Column(Modifier.fillMaxSize().padding(screenPadding())) {
-        ScreenTitle("Hors connexion")
+        ScreenTitle("Films & séries hors connexion")
         Text(
-            "${entries.size} / ${OfflineFilms.MAX} films · ${OfflineFilms.formatBytes(OfflineFilms.usedBytes(context))} utilisés · " +
+            "${entries.size} / ${OfflineFilms.MAX} vidéos · ${OfflineFilms.formatBytes(OfflineFilms.usedBytes(context))} utilisés · " +
                 "${OfflineFilms.formatBytes(OfflineFilms.freeBytes(context))} libres",
             color = C.TextDim,
             fontSize = 14.sp,
@@ -123,9 +133,9 @@ fun OfflineScreen() {
         )
         if (entries.isEmpty()) {
             Text(
-                "Aucun film enregistré.\n\nOuvrez la fiche d'un film et appuyez sur « ⬇ Télécharger » (Wi-Fi). " +
-                    "Jusqu'à ${OfflineFilms.MAX} films, à regarder ensuite sans Internet, en avion ou en voiture.\n\n" +
-                    "Un seul film se télécharge à la fois : pendant ce temps, la TV en direct peut être refusée sur votre abonnement.",
+                "Aucune vidéo enregistrée.\n\nOuvrez la fiche d'un film et appuyez sur « ⬇ Télécharger », ou sur ⬇ à droite d'un épisode de série (Wi-Fi). " +
+                    "Jusqu'à ${OfflineFilms.MAX} films ou épisodes, à regarder ensuite sans Internet, en avion ou en voiture.\n\n" +
+                    "Une seule vidéo se télécharge à la fois : pendant ce temps, la TV en direct peut être refusée sur votre abonnement.",
                 color = C.Text,
                 fontSize = 16.sp,
                 lineHeight = 24.sp,
@@ -153,8 +163,8 @@ fun OfflineScreen() {
                         if (meta.isNotBlank()) Text(meta, color = C.Accent, fontSize = 13.sp)
                         val line = when (status.state) {
                             OfflineFilms.State.DONE -> "Prêt · ${OfflineFilms.formatBytes(status.total)}" +
-                                App.instance.store.position("movie:${e.id}").takeIf { it > 0 }?.let { " · arrêté à ${formatDuration(it)}" }.orEmpty()
-                            OfflineFilms.State.WAITING -> "En attente (un film à la fois)"
+                                App.instance.store.position(e.resumeKey).takeIf { it > 0 }?.let { " · arrêté à ${formatDuration(it)}" }.orEmpty()
+                            OfflineFilms.State.WAITING -> "En attente (une vidéo à la fois)"
                             OfflineFilms.State.RUNNING -> "Téléchargement ${(status.fraction * 100).toInt()} %" +
                                 (if (status.total > 0) " · ${OfflineFilms.formatBytes(status.done)} / ${OfflineFilms.formatBytes(status.total)}" else "")
                             else -> status.message ?: "En pause"
@@ -172,7 +182,7 @@ fun OfflineScreen() {
                             ActionButton(if (confirmDelete == e.id) "Confirmer" else if (status.state == OfflineFilms.State.DONE) "Supprimer" else "Annuler") {
                                 if (confirmDelete == e.id) {
                                     OfflineFilms.remove(context, e.id)
-                                    toast("Film supprimé")
+                                    toast(if (e.isEpisode) "Épisode supprimé" else "Film supprimé")
                                     confirmDelete = null
                                 } else confirmDelete = e.id
                             }
@@ -184,3 +194,62 @@ fun OfflineScreen() {
         }
     }
 }
+
+/**
+ * Petit bouton rond ⬇ à droite d'un épisode (téléphone / tablette) : télécharge l'épisode, affiche
+ * l'avancement, ✓ une fois enregistré (un appui le supprime après confirmation).
+ */
+@Composable
+fun OfflineEpisodeButton(series: com.extv.player.data.Series, ep: com.extv.player.data.Episode) {
+    val context = LocalContext.current
+    val toast = rememberToast()
+    val key = OfflineFilms.episodeKey(ep)
+    var tick by remember { mutableIntStateOf(0) }
+    val entry = remember(tick) { OfflineFilms.entry(context, key) }
+    val status = remember(tick) { entry?.let { OfflineFilms.status(context, it) } }
+    // Suivi de l'avancement seulement pendant un téléchargement de cet épisode.
+    LaunchedEffect(entry != null && status?.state != OfflineFilms.State.DONE) {
+        while (entry != null && status?.state != OfflineFilms.State.DONE) {
+            kotlinx.coroutines.delay(1000)
+            tick++
+        }
+    }
+    var confirm by remember { mutableStateOf(false) }
+    val label = when {
+        confirm -> "Supprimer ?"
+        entry == null -> "⬇"
+        status?.state == OfflineFilms.State.DONE -> "✓"
+        status?.state == OfflineFilms.State.FAILED -> "⟳"
+        status?.state == OfflineFilms.State.WAITING -> "⏳"
+        else -> "${((status?.fraction ?: 0f) * 100).toInt()}%"
+    }
+    androidx.compose.foundation.layout.Box(
+        Modifier.padding(start = 8.dp).clip(RoundedCornerShape(18.dp))
+            .background(if (status?.state == OfflineFilms.State.DONE) C.Accent else C.Surface2)
+            .clickable {
+                when {
+                    entry == null -> {
+                        val error = OfflineFilms.add(context, series, ep)
+                        toast(error ?: "Téléchargement de l'épisode lancé (Wi-Fi)")
+                    }
+                    status?.state == OfflineFilms.State.FAILED -> OfflineFilms.retry(context, key)
+                    confirm -> {
+                        OfflineFilms.remove(context, key)
+                        toast("Épisode retiré du téléphone")
+                        confirm = false
+                    }
+                    else -> confirm = true
+                }
+                tick++
+            }
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+    ) {
+        Text(
+            label,
+            color = if (status?.state == OfflineFilms.State.DONE && !confirm) androidx.compose.ui.graphics.Color.Black else C.Text,
+            fontWeight = FontWeight.Bold,
+            fontSize = 13.sp,
+        )
+    }
+}
+
