@@ -384,6 +384,9 @@ fun ActionButton(
         Text(
             label,
             Modifier.padding(horizontal = 22.dp, vertical = 11.dp),
+            // Jamais coupé au milieu d'un mot : le bouton garde la largeur de son texte.
+            softWrap = false,
+            maxLines = 1,
             fontWeight = FontWeight.SemiBold,
             color = if (primary) Color.Black else C.Text,
         )
