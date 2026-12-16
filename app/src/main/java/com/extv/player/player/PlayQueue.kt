@@ -47,7 +47,12 @@ object PlayQueue {
         this.items = items
         this.index = index.coerceIn(items.indices)
         this.live = live
-        val native = App.instance.store.playerEngine == "native"
-        context.startActivity(Intent(context, if (native) NativePlayerActivity::class.java else PlayerActivity::class.java))
+        val player = when (App.instance.store.playerEngine) {
+            "vlc" -> PlayerActivity::class.java
+            // mpv impossible sur cet appareil (Android < 8 ou processeur x86) : lecteur Natif.
+            "mpv" -> if (MpvPlayerActivity.isSupported()) MpvPlayerActivity::class.java else NativePlayerActivity::class.java
+            else -> NativePlayerActivity::class.java
+        }
+        context.startActivity(Intent(context, player))
     }
 }
