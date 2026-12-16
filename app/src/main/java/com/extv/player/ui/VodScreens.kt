@@ -656,7 +656,13 @@ fun MovieDetailScreen() {
             Text(movie.name, fontSize = if (compact) 24.sp else 34.sp, fontWeight = FontWeight.Black)
             val meta = listOfNotNull(movie.year, movie.genre, movie.duration, formatRating(movie.rating)?.let { "★ $it" }).joinToString("   ·   ")
             if (meta.isNotBlank()) Text(meta, color = C.Accent, modifier = Modifier.padding(top = 8.dp), fontWeight = FontWeight.SemiBold)
-            Row(Modifier.padding(vertical = 22.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            // FlowRow : les boutons passent à la ligne au lieu d'être écrasés (« Bande-annonce » lettre par lettre sur TV).
+            @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+            androidx.compose.foundation.layout.FlowRow(
+                Modifier.padding(vertical = 22.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
                 if (position > 0) {
                     ActionButton("▶  Reprendre ${formatDuration(position)}", focusRequester = first, primary = true) { play(null) }
                     ActionButton("Depuis le début") { play(0) }
@@ -665,9 +671,9 @@ fun MovieDetailScreen() {
                 }
                 ActionButton(if (fav) "★" else "☆") { fav = app.store.toggleFavorite(movie.toFavorite()) }
                 movie.trailer.validTrailer()?.let { t -> ActionButton("Bande-annonce") { openTrailer(context, t) } }
+                // Films hors connexion : téléphone, tablette, et box (stockage de 128 Go ou plus, choisi au premier téléchargement).
+                if (offline) OfflineFilmButton(movie)
             }
-            // Films hors connexion : téléphone, tablette, et box (stockage de 128 Go ou plus, choisi au premier téléchargement).
-            if (offline) Row(Modifier.padding(bottom = 18.dp)) { OfflineFilmButton(movie) }
             movie.plot?.let { Text(it, fontSize = 16.sp, lineHeight = 24.sp, color = Color(0xFFDCD5CB)) }
             movie.director?.let { Text("Réalisation : $it", color = C.TextDim, modifier = Modifier.padding(top = 16.dp)) }
             movie.cast?.let { Text("Avec : $it", color = C.TextDim, modifier = Modifier.padding(top = 4.dp)) }
