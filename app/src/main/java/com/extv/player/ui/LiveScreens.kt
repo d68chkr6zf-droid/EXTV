@@ -1,7 +1,10 @@
 package com.extv.player.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -43,6 +46,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -60,6 +64,7 @@ import com.extv.player.data.LiveChannel
 import com.extv.player.data.toFavorite
 import com.extv.player.player.PlayItem
 import com.extv.player.player.PlayQueue
+import kotlinx.coroutines.delay
 
 fun LiveChannel.toPlayItem() = PlayItem(
     streamUrl, name, historyType = ContentType.LIVE, historyId = id, favorite = toFavorite(),
@@ -357,11 +362,36 @@ private fun ChannelPanel(
         when {
             programs == null -> Text("Chargement du guide…", color = C.TextDim)
             programs.isEmpty() -> Text("Aucune information de programme.", color = C.TextDim)
-            else -> LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(programs) { p -> ProgramRow(p, now) }
+            else -> AutoScrollPrograms(guide?.id, programs, now)
+        }
+        }
+    }
+}
+
+/**
+ * Liste des programmes qui défile toute seule : 5 s en haut, descente lente jusqu'au dernier programme,
+ * pause 3 s, retour en haut, et on recommence. Repart de zéro à chaque changement de chaîne.
+ * La liste n'est pas focusable : la télécommande n'est pas concernée.
+ */
+@Composable
+private fun AutoScrollPrograms(channelId: String?, programs: List<EpgProgram>, now: Long) {
+    val state = rememberLazyListState()
+    val pxPerSecond = with(LocalDensity.current) { 28.dp.toPx() }
+    LaunchedEffect(channelId, programs) {
+        state.scrollToItem(0)
+        while (true) {
+            delay(5_000)
+            if (!state.canScrollForward) continue
+            while (state.canScrollForward) {
+                val moved = state.animateScrollBy(pxPerSecond, tween(1_000, easing = LinearEasing))
+                if (moved < 0.5f) break
             }
+            delay(3_000)
+            state.animateScrollToItem(0)
         }
-        }
+    }
+    LazyColumn(state = state, verticalArrangement = Arrangement.spacedBy(8.dp), userScrollEnabled = false) {
+        items(programs) { p -> ProgramRow(p, now) }
     }
 }
 
