@@ -122,12 +122,14 @@ class PlayerActivity : ComponentActivity() {
 
     /** Boutons de la barre, dans l'ordre d'affichage. */
     private fun controls(): List<Control> = buildList {
+        // Envoyer sur la TV : à gauche, à l'opposé du « i » (téléphone / tablette seulement).
+        // Film hors connexion : fichier du téléphone, la TV ne peut pas le lire.
+        if (touchDevice && items.getOrNull(index)?.url?.startsWith("file:") != true) add(Control("tv", "cast", 52) { openSendToTv() })
         if (items.size > 1) add(Control("prev", "⏮", 52) { zap(-1) })
         if (!live) add(Control("rew", "⏪", 52) { seekBy(-10_000) })
         add(Control("play", if (isPlaying) "⏸" else "▶", 72) { togglePause() })
         if (!live) add(Control("fwd", "⏩", 52) { seekBy(10_000) })
         if (items.size > 1) add(Control("next", "⏭", 52) { zap(1) })
-        if (touchDevice) add(Control("tv", "📺", 52) { openSendToTv() })
         add(Control("info", "i", 52) { openOptions() })
     }
 
@@ -810,7 +812,7 @@ class PlayerActivity : ComponentActivity() {
                     .clickable(onClick = onClick),
                 contentAlignment = Alignment.Center,
             ) {
-                if (isInfo) GoldenI(size) else Text(symbol, color = Color.White, fontSize = (size / 2.4).sp)
+                if (isInfo) GoldenI(size) else if (symbol == "cast") com.extv.player.ui.CastIcon(Modifier.size((size * 0.5f).dp)) else Text(symbol, color = Color.White, fontSize = (size / 2.4).sp)
             }
         }
         if (!isInfo) {

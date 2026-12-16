@@ -634,6 +634,7 @@ fun MovieDetailScreen() {
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { position = app.store.position(resumeKey) }
     val first = remember { FocusRequester() }
     LaunchedEffect(Unit) { runCatching { first.requestFocus() } }
+    val touchDevice = remember { com.extv.player.data.TvCast.isTouchDevice(context) }
 
     fun play(startAt: Long?) = PlayQueue.start(
         context,
@@ -665,6 +666,8 @@ fun MovieDetailScreen() {
                 ActionButton(if (fav) "★" else "☆") { fav = app.store.toggleFavorite(movie.toFavorite()) }
                 movie.trailer.validTrailer()?.let { t -> ActionButton("Bande-annonce") { openTrailer(context, t) } }
             }
+            // Films hors connexion : téléphone et tablette seulement.
+            if (touchDevice) Row(Modifier.padding(bottom = 18.dp)) { OfflineFilmButton(movie) }
             movie.plot?.let { Text(it, fontSize = 16.sp, lineHeight = 24.sp, color = Color(0xFFDCD5CB)) }
             movie.director?.let { Text("Réalisation : $it", color = C.TextDim, modifier = Modifier.padding(top = 16.dp)) }
             movie.cast?.let { Text("Avec : $it", color = C.TextDim, modifier = Modifier.padding(top = 4.dp)) }
