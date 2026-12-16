@@ -35,6 +35,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -167,7 +168,9 @@ private fun <T> CatalogScreen(
     val favKeys = remember(favVersion) { store.favorites().mapTo(HashSet()) { it.key } }
     androidx.lifecycle.compose.LifecycleEventEffect(androidx.lifecycle.Lifecycle.Event.ON_RESUME) { favVersion++ }
     // Top 10 Netflix : chargé à part (téléchargement la première fois), la rangée apparaît quand il est prêt.
-    val top10 = rememberCachedLoader<List<Pair<Int, T>>>("$cachePrefix/top10", refresh = false) {
+    // Relu à chaque ouverture (Top gardé sur la TV, aussitôt affiché) et quand un nouveau Top est prêt.
+    val topVer by topVersion.collectAsState()
+    val top10 = rememberCachedLoader<List<Pair<Int, T>>>("$cachePrefix/top10", topVer) {
         try {
             // Attendu avant d'afficher l'accueil pour qu'il soit tout en haut dès l'ouverture
             // (le téléchargement du classement est limité à quelques secondes, voir Catalog.kt).
