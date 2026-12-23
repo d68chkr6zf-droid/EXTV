@@ -83,6 +83,8 @@ data class Movie(
     val added: Long = 0,
     /** Date de sortie (« 2026-10-22 ») si le serveur la donne. */
     val releaseDate: String? = null,
+    /** Identifiant TMDB si la liste du serveur le donne (recherche par acteur). */
+    val tmdb: String? = null,
 )
 
 data class Series(
@@ -95,6 +97,12 @@ data class Series(
     val added: Long = 0,
     /** Bande-annonce : identifiant ou lien YouTube fourni par le serveur. */
     val trailer: String? = null,
+    /** Distribution (« Avec … ») si la liste du serveur la donne : recherche par acteur. */
+    val cast: String? = null,
+    /** Identifiant TMDB si la liste du serveur le donne. */
+    val tmdb: String? = null,
+    /** Année de première diffusion si la liste du serveur la donne. */
+    val year: String? = null,
 )
 
 data class Episode(

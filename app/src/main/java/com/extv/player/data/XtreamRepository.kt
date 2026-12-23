@@ -209,6 +209,7 @@ class XtreamRepository(
                     // Certains serveurs donnent la sortie dès la liste (sinon : fiche du film, voir ReleaseDates).
                     releaseDate = o["release_date"] ?: o["releasedate"] ?: o["releaseDate"],
                     year = o["year"]?.take(4),
+                    tmdb = o["tmdb"] ?: o["tmdb_id"],
                 )
             }.also {
                 movieCache = it
@@ -229,6 +230,9 @@ class XtreamRepository(
                     plot = o["plot"],
                     rating = o["rating"]?.takeIf { it != "0" },
                     added = (o["last_modified"]?.toLongOrNull() ?: 0) * 1000,
+                    cast = o["cast"] ?: o["actors"],
+                    tmdb = o["tmdb"] ?: o["tmdb_id"],
+                    year = (o["year"] ?: o["releaseDate"] ?: o["release_date"])?.take(4)?.takeIf { y -> y.all(Char::isDigit) },
                 )
             }.also {
                 seriesCache = it

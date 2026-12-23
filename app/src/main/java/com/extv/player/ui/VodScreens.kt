@@ -38,6 +38,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -101,6 +102,9 @@ fun MoviesScreen(onOpen: (Movie) -> Unit) {
         image = { it.poster },
         rating = { it.rating },
         favorite = { it.toFavorite() },
+        year = { m -> m.year?.take(4)?.toIntOrNull() ?: com.extv.player.data.NetflixTop10.yearIn(m.name) },
+        tmdb = { it.tmdb },
+        cast = { null },
         onOpen = onOpen,
     )
 }
@@ -120,6 +124,9 @@ fun SeriesScreen(onOpen: (Series) -> Unit) {
         image = { it.cover },
         rating = { it.rating },
         favorite = { it.toFavorite() },
+        year = { s -> s.year?.toIntOrNull() ?: com.extv.player.data.NetflixTop10.yearIn(s.name) },
+        tmdb = { it.tmdb },
+        cast = { it.cast },
         onOpen = onOpen,
     )
 }
@@ -151,6 +158,12 @@ private fun <T> CatalogScreen(
     image: (T) -> String?,
     rating: (T) -> String?,
     favorite: (T) -> Favorite,
+    /** Année (rapprochement avec la filmographie d'un acteur). */
+    year: (T) -> Int?,
+    /** Identifiant TMDB donné par le serveur, s'il existe. */
+    tmdb: (T) -> String?,
+    /** Distribution donnée par la liste du serveur (séries), s'il y en a une. */
+    cast: (T) -> String?,
     onOpen: (T) -> Unit,
 ) {
     val store = App.instance.store
@@ -210,7 +223,7 @@ private fun <T> CatalogScreen(
         }
     }
     LaunchedEffect(Unit) { runCatching { searchIndex.start() } }
-    val searchHint = "Rechercher ${if (type == ContentType.SERIES) "une série" else "un film"}"
+    val searchHint = "${if (type == ContentType.SERIES) "Série" else "Film"} ou acteur"
     val posterWidth = when (size) {
         WindowSize.Compact -> 92.dp
         WindowSize.Medium -> 104.dp
@@ -409,11 +422,45 @@ private fun <T> CatalogScreen(
                             }
                         }
                     }
+                    // Recherche par acteur : filmographie demandée à Wikidata (après une courte pause dans la frappe),
+                    // retrouvée dans l'abonnement et ajoutée après les titres trouvés. Sans réseau : titres seulement.
+                    var actorSearching by remember { mutableStateOf(false) }
+                    val byActor by produceState<Pair<String, List<T>>?>(null, q) {
+                        value = null
+                        actorSearching = q.length >= 4
+                        if (q.length < 4) return@produceState
+                        try {
+                        kotlinx.coroutines.delay(700)
+                        val index = searchIndex.await()
+                        val catalog = index.map { it.first }
+                        val inCast = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                            com.extv.player.data.ActorSearch.inCast(q, catalog, cast)
+                        }
+                        if (inCast.isNotEmpty()) value = query.trim() to inCast
+                        val actor = com.extv.player.data.ActorSearch.find(query) ?: return@produceState
+                        val found = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                            com.extv.player.data.ActorSearch.match(actor, catalog, name, year, tmdb, type == ContentType.SERIES)
+                        }
+                        val all = (found + inCast).distinctBy(key)
+                        if (all.isNotEmpty()) value = actor.name to all
+                        } finally {
+                            actorSearching = false
+                        }
+                    }
                     Column(Modifier.fillMaxSize()) {
-                        LoadView(items) { loaded ->
+                        LoadView(items) { byTitle ->
+                            val actorHits = byActor?.second.orEmpty()
+                            val loaded = remember(byTitle, actorHits, q.isEmpty()) {
+                                if (q.isEmpty() || actorHits.isEmpty()) byTitle else {
+                                    val seen = byTitle.mapTo(HashSet(), key)
+                                    byTitle + actorHits.filter { seen.add(key(it)) }
+                                }
+                            }
                             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(start = 6.dp, top = 8.dp, bottom = 4.dp)) {
                                 Text(
-                                    if (q.isNotEmpty()) "Résultats pour « ${query.trim()} »" else if (category.id == TOP10) "Top $TOP_SIZE du moment" else category.name,
+                                    if (q.isNotEmpty() && actorHits.isNotEmpty()) {
+                                        if (byTitle.isEmpty()) "Avec ${byActor?.first}" else "Résultats pour « ${query.trim()} » et avec ${byActor?.first}"
+                                    } else if (q.isNotEmpty()) "Résultats pour « ${query.trim()} »" else if (category.id == TOP10) "Top $TOP_SIZE du moment" else category.name,
                                     fontSize = if (wide) 18.sp else 15.sp,
                                     fontWeight = FontWeight.Bold,
                                     maxLines = 1,
@@ -454,7 +501,7 @@ private fun <T> CatalogScreen(
                                 runCatching { moveFocus.requestFocus() }
                             }
                             if (all.isEmpty()) {
-                                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Text(if (q.isNotEmpty()) "Aucun résultat dans TOUT" else "Aucun contenu", color = C.TextDim) }
+                                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Text(if (q.isNotEmpty() && actorSearching) "Recherche parmi les acteurs…" else if (q.isNotEmpty()) "Aucun résultat dans TOUT" else "Aucun contenu", color = C.TextDim) }
                             } else {
                                 LazyVerticalGrid(
                                     state = gridState,
