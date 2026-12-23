@@ -24,12 +24,8 @@ object ActorSearch {
     /** Acteur trouvé : son nom (tel qu'affiché par Wikidata) et ses œuvres. */
     class Actor(val name: String, val works: List<Work>)
 
-    private const val API = "https://www.wikidata.org/w/api.php"
     private const val SPARQL = "https://query.wikidata.org/sparql"
     private const val UA = "EXTV/1.0 (Android TV app)"
-
-    /** Métiers retenus : acteur, actrice de cinéma, de télévision, de doublage, de théâtre, humoriste. */
-    private val ACTOR_WORDS = Regex("act(eur|rice|or|ress)|comédien|comedian|humoriste|doubl|voice", RegexOption.IGNORE_CASE)
 
     private val cache = object : LinkedHashMap<String, Actor?>(16, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Actor?>?) = size > 30
@@ -41,83 +37,78 @@ object ActorSearch {
         val key = q.normalized()
         if (key.length < 4) return null
         synchronized(cache) { if (cache.containsKey(key)) return cache[key] }
-        val actor = withContext(Dispatchers.IO) { runCatching { lookup(q, key) }.getOrNull() }
-        synchronized(cache) { cache[key] = actor }
+        // Échec réseau (ou Wikidata surchargé) : pas gardé, on réessaiera à la prochaine recherche.
+        val result = withContext(Dispatchers.IO) { runCatching { lookup(q) } }
+        val actor = result.getOrNull()
+        if (result.isSuccess) synchronized(cache) { cache[key] = actor }
         return actor
     }
 
-    private fun getJson(url: okhttp3.HttpUrl): JSONObject? =
-        App.instance.http.newCall(
-            Request.Builder().url(url).header("User-Agent", UA).header("Accept", "application/sparql-results+json, application/json").build(),
-        ).execute().use { r -> if (r.isSuccessful) JSONObject(r.body!!.string()) else null }
-
-    private fun lookup(query: String, key: String): Actor? {
-        // 1) La personne : on garde les résultats dont le nom contient tous les mots tapés
-        //    (« omar sy » → Omar Sy ; « belmondo » → Jean-Paul Belmondo), acteurs d'abord.
-        val url = API.toHttpUrl().newBuilder()
-            .addQueryParameter("action", "wbsearchentities")
-            .addQueryParameter("search", query)
-            .addQueryParameter("language", "fr")
-            .addQueryParameter("uselang", "fr")
-            .addQueryParameter("type", "item")
-            .addQueryParameter("limit", "10")
-            .addQueryParameter("format", "json")
-            .build()
-        val results = getJson(url)?.optJSONArray("search") ?: return null
-        val words = key.split(Regex("[^a-z0-9]+")).filter { it.isNotEmpty() }
-        val people = (0 until results.length()).map { results.getJSONObject(it) }.filter { r ->
-            val names = (listOf(r.optString("label"), r.optJSONObject("match")?.optString("text").orEmpty()))
-                .joinToString(" ").normalized()
-            words.all { names.contains(it) }
+    private fun getJson(url: okhttp3.HttpUrl): JSONObject =
+        App.instance.http.newBuilder().readTimeout(20, java.util.concurrent.TimeUnit.SECONDS).build().newCall(
+            Request.Builder().url(url).header("User-Agent", UA).header("Accept", "application/sparql-results+json").build(),
+        ).execute().use { r ->
+            if (!r.isSuccessful) throw java.io.IOException("Wikidata HTTP ${r.code}")
+            JSONObject(r.body!!.string())
         }
-        if (people.isEmpty()) return null
-        val ordered = people.sortedBy { if (ACTOR_WORDS.containsMatchIn(it.optString("description"))) 0 else 1 }.take(3)
-        // 2) Les œuvres où chaque personne a joué (distribution P161), en une requête : la première personne
-        //    qui a une filmographie est retenue (évite de mélanger deux homonymes).
-        val works = filmographies(ordered.map { it.getString("id") })
-        val chosen = ordered.firstOrNull { works[it.getString("id")]?.isNotEmpty() == true } ?: return null
-        return Actor(chosen.optString("label").ifBlank { query }, works[chosen.getString("id")].orEmpty())
-    }
 
-    private fun filmographies(ids: List<String>): Map<String, List<Work>> {
+    /**
+     * Une seule requête : les personnes dont le nom correspond (recherche Wikidata, comme la recherche du site),
+     * acteurs / actrices / humoristes seulement, et les œuvres où elles jouent (distribution P161).
+     * Plusieurs homonymes (« depardieu ») : celui qui a le plus de films est retenu (Gérard, pas Julie).
+     */
+    private fun lookup(query: String): Actor? {
+        val search = query.replace("\\", " ").replace("\"", " ")
         val sparql = """
-            SELECT ?p ?work ?fr ?en ?orig ?date ?tm ?tt WHERE {
-              VALUES ?p { ${ids.joinToString(" ") { "wd:$it" }} }
+            SELECT DISTINCT ?p ?name ?work ?fr ?en ?orig ?date ?tm ?tt WHERE {
+              SERVICE wikibase:mwapi {
+                bd:serviceParam wikibase:api "EntitySearch"; wikibase:endpoint "www.wikidata.org";
+                  mwapi:search "$search"; mwapi:language "fr"; mwapi:limit "10" .
+                ?p wikibase:apiOutputItem mwapi:item .
+              }
+              ?p wdt:P106 ?job .
+              VALUES ?job { wd:Q33999 wd:Q10800557 wd:Q10798782 wd:Q2405480 wd:Q2259451 wd:Q245068 wd:Q18545066 }
               ?work wdt:P161 ?p .
+              OPTIONAL { ?p rdfs:label ?name . FILTER(LANG(?name) = "fr") }
               OPTIONAL { ?work rdfs:label ?fr . FILTER(LANG(?fr) = "fr") }
               OPTIONAL { ?work rdfs:label ?en . FILTER(LANG(?en) = "en") }
               OPTIONAL { ?work wdt:P1476 ?orig }
               OPTIONAL { ?work wdt:P577 ?date }
               OPTIONAL { ?work wdt:P4947 ?tm }
               OPTIONAL { ?work wdt:P4983 ?tt }
-            } LIMIT 6000
+            } LIMIT 8000
         """.trimIndent()
         val url = SPARQL.toHttpUrl().newBuilder()
             .addQueryParameter("query", sparql)
             .addQueryParameter("format", "json")
             .build()
-        val rows = getJson(url)?.optJSONObject("results")?.optJSONArray("bindings") ?: return emptyMap()
-        // Une ligne par combinaison (plusieurs dates, titres…) : regroupées par œuvre.
-        class Acc(val person: String) {
+        val rows = getJson(url).optJSONObject("results")?.optJSONArray("bindings") ?: return null
+        // Une ligne par combinaison (plusieurs dates, titres…) : regroupées par personne puis par œuvre.
+        class Acc {
             val titles = LinkedHashSet<String>()
             var year: Int? = null
             var tm: String? = null
             var tt: String? = null
         }
-        val byWork = LinkedHashMap<String, Acc>()
+        val byPerson = LinkedHashMap<String, LinkedHashMap<String, Acc>>()
+        val names = HashMap<String, String>()
         for (i in 0 until rows.length()) {
             val b = rows.getJSONObject(i)
             fun v(name: String) = b.optJSONObject(name)?.optString("value")?.takeIf { it.isNotBlank() }
-            val person = v("p")?.substringAfterLast('/') ?: continue
+            val person = v("p") ?: continue
             val work = v("work") ?: continue
-            val acc = byWork.getOrPut("$person|$work") { Acc(person) }
+            v("name")?.let { names[person] = it }
+            val acc = byPerson.getOrPut(person) { LinkedHashMap() }.getOrPut(work) { Acc() }
             listOf(v("fr"), v("en"), v("orig")).forEach { t -> if (t != null) acc.titles += t }
             v("date")?.take(4)?.toIntOrNull()?.let { y -> acc.year = acc.year?.let { minOf(it, y) } ?: y }
             acc.tm = acc.tm ?: v("tm")
             acc.tt = acc.tt ?: v("tt")
         }
-        return byWork.values.filter { it.titles.isNotEmpty() }
-            .groupBy({ it.person }) { Work(it.titles.toList(), it.year, it.tm, it.tt) }
+        val (person, works) = byPerson.entries.maxByOrNull { it.value.size }?.toPair() ?: return null
+        return Actor(
+            names[person] ?: query,
+            works.values.filter { it.titles.isNotEmpty() }.map { Work(it.titles.toList(), it.year, it.tm, it.tt) },
+        )
     }
 
     /**
